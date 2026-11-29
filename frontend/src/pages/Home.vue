@@ -121,6 +121,8 @@
             <template v-else>
               <button v-if="it.kind === 'file' && canPreview(it)" class="btn btn-sm" @click="preview(it)">预览</button>
               <button v-if="it.kind === 'file'" class="btn btn-sm" @click="download(it)">下载</button>
+              <!-- 目录不能单个「下载」，但可以整体打包下载 -->
+              <button v-if="it.kind === 'dir'" class="btn btn-sm" @click="downloadZip([it], it.name)">打包下载</button>
               <button class="btn btn-sm" @click="share(it)">分享</button>
               <!-- 收藏（星标）。实心=已收藏。放在操作区而不是只藏在右键菜单里，
                    因为「标一下」是很轻的动作，藏进二级菜单没人会用。 -->
@@ -136,6 +138,7 @@
                        @click="preview(it)">在线预览</div>
                   <div class="menu-item" @click="doRename(it)">重命名</div>
                   <div class="menu-item" @click="openMove(it)">移动到…</div>
+                  <div class="menu-item" @click="downloadZip([it], it.name)">{{ it.kind === 'dir' ? '打包下载' : '下载' }}</div>
                   <div class="menu-item" @click="togglePublic(it)">{{ it.isPublic ? '取消公开' : '设为公开' }}</div>
                   <template v-if="isAdmin">
                     <div class="menu-sep"></div>
@@ -187,6 +190,10 @@
           <div class="ctx-item" @click="ctxDo(doRename)">重命名</div>
           <div class="ctx-item" @click="ctxDo(openMove)">移动到…</div>
           <div class="ctx-item" @click="ctxDo(togglePublic)">{{ ctxMenu.node.isPublic ? '取消公开' : '设为公开' }}</div>
+          <div class="ctx-sep"></div>
+          <div class="ctx-item" @click="downloadZip([ctxMenu.node], ctxMenu.node.name)">
+            {{ ctxMenu.node.kind === 'dir' ? '打包下载' : '下载' }}
+          </div>
           <div class="ctx-sep"></div>
           <div class="ctx-item danger" @click="ctxDo(remove)">移入回收站</div>
         </template>
@@ -985,6 +992,37 @@ async function uploadOne(file, parent = currentId.value) {
 }
 
 function download(it) { window.open(downloadUrl(it.id), '_blank') }
+
+/**
+ * 打包下载。POST 拿不到浏览器原生下载，只能 fetch 成 blob 再用 a[download] 触发保存。
+ * 目录也能直接打包（后端会递归）。
+ */
+async function downloadZip(nodes, name) {
+  menuFor.value = null
+  ctxMenu.value = null
+  if (!nodes || !nodes.length) return
+  try {
+    showToast('正在打包…', 'info')
+    const res = await api.zipFiles(nodes.map(n => n.id), name || '打包下载')
+    if (!res.ok) {
+      // 后端在动流之前抛的错误仍是 JSON
+      let msg = '打包失败'
+      try { const j = await res.json(); msg = j.message || msg } catch (e) {}
+      throw new Error(msg)
+    }
+    const blob = await res.blob()
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = (name || '打包下载') + '.zip'
+    document.body.appendChild(a)
+    a.click()
+    document.body.removeChild(a)
+    setTimeout(() => URL.revokeObjectURL(url), 4000)
+  } catch (e) {
+    showToast(e.message || '打包失败', 'error')
+  }
+}
 
 function toggleMenu(it) { menuFor.value = menuFor.value === it.id ? null : it.id }
 

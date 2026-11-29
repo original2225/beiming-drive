@@ -23,15 +23,17 @@ public class FileController {
     private final FsPurgeService purge;
     private final BlobStore blobs;
     private final CurrentUser currentUser;
+    private final ZipService zips;
     private final int trashRetentionDays;
 
     public FileController(FileService files, FsPurgeService purge, BlobStore blobs,
-                          CurrentUser currentUser,
+                          CurrentUser currentUser, ZipService zips,
                           @org.springframework.beans.factory.annotation.Value("${drive.trash.retention-days:30}") int trashRetentionDays) {
         this.files = files;
         this.purge = purge;
         this.blobs = blobs;
         this.currentUser = currentUser;
+        this.zips = zips;
         this.trashRetentionDays = trashRetentionDays;
     }
 
@@ -175,5 +177,33 @@ public class FileController {
     @GetMapping("/trash")
     public ApiResponse<List<FileService.Node>> trash() {
         return ApiResponse.ok(files.trashList(currentUser.require().userId()));
+    }
+
+    public record ZipReq(java.util.List<Long> ids, String name) {
+    }
+
+    /**
+     * 打包下载：把选中的文件/目录打成一个 zip 流出去。
+     *
+     * <p>用 POST 而不是 GET：一次可能选几十上百个 id，放 URL 里会超长。
+     * 但它是「下载」，所以前端不能走普通的 fetch + json 解析，
+     * 要拿 blob 再触发保存（见 Home.vue 的 downloadZip）。
+     */
+    @PostMapping("/zip")
+    public void zip(@RequestBody ZipReq req,
+                    jakarta.servlet.http.HttpServletResponse res) throws java.io.IOException {
+        CurrentUser.Auth who = currentUser.require();
+        String base = (req.name() == null || req.name().isBlank()) ? "打包下载" : req.name().trim();
+        String fileName = base + ".zip";
+
+        res.setStatus(jakarta.servlet.http.HttpServletResponse.SC_OK);
+        res.setContentType("application/zip");
+        // 不设 Content-Length：zip 边算边写，长度事先未知
+        String enc = java.net.URLEncoder.encode(fileName, java.nio.charset.StandardCharsets.UTF_8)
+                .replace("+", "%20");
+        res.setHeader("Content-Disposition", "attachment; filename*=UTF-8''" + enc);
+        res.setHeader("Cache-Control", "private, max-age=0");
+
+        zips.writeZip(who.userId(), who.isAdmin(), req.ids(), fileName, res.getOutputStream());
     }
 }

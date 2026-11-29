@@ -121,6 +121,10 @@ export const api = {
   saveShare: (id, password, targetParentId) =>
     request(`/shares/${id}/save`, { method: 'POST', body: { password, targetParentId } }),
 
+  /** 打包下载：返回原始 Response，调用方拿 blob() 再触发保存 */
+  zipFiles: (ids, name) =>
+    request('/files/zip', { method: 'POST', body: { ids, name }, raw: true }),
+
   // --- 远程下载 ---
   createRemote: (url, filename, targetParentId, workers) =>
     request('/remote/jobs', { method: 'POST', body: { url, filename, targetParentId, workers } }),
