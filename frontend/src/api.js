@@ -154,6 +154,9 @@ export const api = {
     request(`/account/users/${id}/status`, { method: 'PUT', body: { status } }),
   setUserQuota: (id, quota) =>
     request(`/account/users/${id}/quota`, { method: 'PUT', body: { quota } }),
+  /** 下载限速（KB/s）。kbps 传 0 或 null = 不限速 */
+  setUserDownloadLimit: (id, kbps) =>
+    request(`/account/users/${id}/download-limit`, { method: 'PUT', body: { kbps } }),
 
   // --- 下载记录 / 收藏（右侧栏） ---
   downloads: (limit = 20) => request(`/me/downloads?limit=${limit}`),

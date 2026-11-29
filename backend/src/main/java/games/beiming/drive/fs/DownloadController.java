@@ -31,15 +31,18 @@ public class DownloadController {
     private final CurrentUser currentUser;
     private final UserFileMarksService marks;
     private final NodePermissionService perms;
+    private final games.beiming.drive.storage.BandwidthService bandwidth;
 
     public DownloadController(FileService files, BlobStore blobs,
                               CurrentUser currentUser, UserFileMarksService marks,
-                              NodePermissionService perms) {
+                              NodePermissionService perms,
+                              games.beiming.drive.storage.BandwidthService bandwidth) {
         this.files = files;
         this.blobs = blobs;
         this.currentUser = currentUser;
         this.marks = marks;
         this.perms = perms;
+        this.bandwidth = bandwidth;
     }
 
     @GetMapping("/{id}/download")
@@ -115,8 +118,9 @@ public class DownloadController {
         res.setHeader("Content-Disposition",
                 "attachment; filename*=UTF-8''" + encoded);
 
+        int kbps = bandwidth.kbpsForUser(who.userId(), NodePermissionService.bypass(who.role()));
         try (FileChannel ch = blobs.openChannel(node.sha256());
-             OutputStream out = res.getOutputStream()) {
+             OutputStream out = bandwidth.throttle(res.getOutputStream(), kbps)) {
             ch.position(start);
             long left = length;
             ByteBuffer buf = ByteBuffer.allocate(256 * 1024);
@@ -190,8 +194,9 @@ public class DownloadController {
         if (partial) res.setHeader("Content-Range", "bytes " + start + "-" + end + "/" + size);
         res.setHeader("Content-Disposition", "inline");
 
+        int kbpsPrev = bandwidth.kbpsForUser(who.userId(), NodePermissionService.bypass(who.role()));
         try (FileChannel ch = blobs.openChannel(node.sha256());
-             OutputStream out = res.getOutputStream()) {
+             OutputStream out = bandwidth.throttle(res.getOutputStream(), kbpsPrev)) {
             ch.position(start);
             long left = length;
             ByteBuffer buf = ByteBuffer.allocate(256 * 1024);

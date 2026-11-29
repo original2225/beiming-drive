@@ -27,6 +27,11 @@ spring:
 drive:
   web:
     dist: ${DRIVE_WEB_DIST:/app/web}
+  limits:
+    # 全站默认下载限速，单位 KB/s。0 = 不限速（默认）。
+    # 部署在 Linux 服务器、多人共用出口带宽时，把它设成 2048（2MB/s）之类，
+    # 一个人拉满也不会把别人的页面拖死。管理员不受限速约束。
+    default-download-kbps: ${DRIVE_DEFAULT_DOWNLOAD_KBPS:0}
   storage:
     root: ${DRIVE_STORAGE_ROOT:/data/blobs}
     # 孤儿 blob 清扫的冷静期：刚写进磁盘、节点还没入库的文件正在这个窗口里，

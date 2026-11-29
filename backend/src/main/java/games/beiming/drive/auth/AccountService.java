@@ -195,13 +195,14 @@ public class AccountService {
 
     public record UserRowView(long id, String email, String nickname, String role,
                               String roleLabel, String status, long quota, long used,
-                              java.time.Instant createdAt) {}
+                              Integer downloadKbps, java.time.Instant createdAt) {}
 
     public List<UserRowView> listUsers(String keyword) {
         String kw = keyword == null ? "" : keyword.trim();
         String like = "%" + kw.toLowerCase() + "%";
         return jdbc.query(
-                "select id, email, nickname, role, status, storage_quota, storage_used, created_at " +
+                "select id, email, nickname, role, status, storage_quota, storage_used, " +
+                "download_kbps, created_at " +
                 "from drv_user where (? = '' or lower(email) like ? or lower(nickname) like ?) " +
                 "order by case role when 'SUPER_ADMIN' then 0 when 'ADMIN' then 1 else 2 end, id",
                 (rs, i) -> {
@@ -209,8 +210,33 @@ public class AccountService {
                     return new UserRowView(rs.getLong("id"), rs.getString("email"),
                             rs.getString("nickname"), role, Role.of(role).label(),
                             rs.getString("status"), rs.getLong("storage_quota"),
-                            rs.getLong("storage_used"), rs.getTimestamp("created_at").toInstant());
+                            rs.getLong("storage_used"),
+                            (Integer) rs.getObject("download_kbps"),
+                            rs.getTimestamp("created_at").toInstant());
                 }, kw, like, like);
+    }
+
+    /**
+     * 设置某个用户的下载限速（KB/s）。传 null 或 0 = 不限速。
+     *
+     * <p>权限判定复用配额那套（{@code canAssign}）：管理员能管普通用户，
+     * 但改不了和自己同级或更高的人 —— 否则管理员能限速超管，等于卡站长的脖子。
+     */
+    @Transactional
+    public void setDownloadLimit(Role operatorRole, long targetId, Integer kbps) {
+        if (kbps != null && kbps < 0)
+            throw new DriveException(ErrorCode.BAD_REQUEST, "限速不能是负数");
+        // 上限 10 GB/s：再高就等于不限，但挡住明显的误填（比如把 MB 当 KB 多写了三个零）
+        if (kbps != null && kbps > 10 * 1024 * 1024)
+            throw new DriveException(ErrorCode.BAD_REQUEST, "限速数值过大，请用 KB/s 填写");
+
+        Role targetNow = Role.of(jdbc.queryForObject(
+                "select role from drv_user where id = ?", String.class, targetId));
+        if (!operatorRole.canAssign(targetNow))
+            throw new DriveException(ErrorCode.FORBIDDEN, "你无权调整这个账号的限速");
+
+        jdbc.update("update drv_user set download_kbps = ?, updated_at = now() where id = ?",
+                (kbps == null || kbps <= 0) ? null : kbps, targetId);
     }
 
     /**

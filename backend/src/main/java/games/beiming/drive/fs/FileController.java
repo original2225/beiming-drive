@@ -25,11 +25,13 @@ public class FileController {
     private final CurrentUser currentUser;
     private final ZipService zips;
     private final games.beiming.drive.storage.ThumbService thumbs;
+    private final games.beiming.drive.storage.BandwidthService bandwidth;
     private final int trashRetentionDays;
 
     public FileController(FileService files, FsPurgeService purge, BlobStore blobs,
                           CurrentUser currentUser, ZipService zips,
                           games.beiming.drive.storage.ThumbService thumbs,
+                          games.beiming.drive.storage.BandwidthService bandwidth,
                           @org.springframework.beans.factory.annotation.Value("${drive.trash.retention-days:30}") int trashRetentionDays) {
         this.files = files;
         this.purge = purge;
@@ -37,6 +39,7 @@ public class FileController {
         this.currentUser = currentUser;
         this.zips = zips;
         this.thumbs = thumbs;
+        this.bandwidth = bandwidth;
         this.trashRetentionDays = trashRetentionDays;
     }
 
@@ -210,6 +213,11 @@ public class FileController {
         res.setHeader("Content-Disposition", "attachment; filename*=UTF-8''" + enc);
         res.setHeader("Cache-Control", "private, max-age=0");
 
-        zips.writeZip(who.userId(), who.isAdmin(), req.ids(), fileName, res.getOutputStream());
+        // 打包下载同样走限速：它一次可能打出上百 MB，不限的话比单文件下载更容易吃满带宽
+        int kbps = bandwidth.kbpsForUser(who.userId(), who.isAdmin());
+        try (java.io.OutputStream out =
+                     bandwidth.throttle(res.getOutputStream(), kbps)) {
+            zips.writeZip(who.userId(), who.isAdmin(), req.ids(), fileName, out);
+        }
     }
 }

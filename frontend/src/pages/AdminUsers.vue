@@ -48,6 +48,9 @@
               <option v-for="r in assignable()" :key="r.value" :value="r.value">{{ r.label }}</option>
             </select>
             <button v-if="canTune(u)" class="btn btn-sm btn-ghost" @click="editQuota(u)">配额</button>
+            <button v-if="canTune(u)" class="btn btn-sm btn-ghost" @click="editLimit(u)">
+              限速{{ u.downloadKbps ? ` ${fmtKbps(u.downloadKbps)}` : '' }}
+            </button>
             <button v-if="canTune(u)" class="btn btn-sm btn-ghost" @click="toggleStatus(u)">
               {{ u.status === 'ACTIVE' ? '封禁' : '解封' }}
             </button>
@@ -134,6 +137,28 @@
             <button class="btn" @click="quotaBox = null">取消</button>
             <button class="btn btn-primary" :disabled="quotaBusy" @click="saveQuota">
               {{ quotaBusy ? '保存中…' : '保存' }}
+            </button>
+          </div>
+        </div>
+      </div>
+    </transition>
+
+    <!-- 下载限速编辑 -->
+    <transition name="pop">
+      <div v-if="limitBox" class="mask" @click.self="limitBox = null">
+        <div class="box">
+          <div class="box-title">下载限速 · {{ limitBox.nickname }}</div>
+          <div class="box-desc">填 0 表示不限速。管理员自己不受限速约束。</div>
+          <div class="box-row">
+            <input v-model.number="limitKbps" type="number" min="0" step="64" class="ipt"
+                   placeholder="KB/s" />
+            <span class="unit">KB/s</span>
+          </div>
+          <div class="box-err" v-if="limitErr">{{ limitErr }}</div>
+          <div class="box-act">
+            <button class="btn" @click="limitBox = null">取消</button>
+            <button class="btn btn-primary" :disabled="limitBusy" @click="saveLimit">
+              {{ limitBusy ? '保存中…' : '保存' }}
             </button>
           </div>
         </div>
@@ -310,6 +335,39 @@ async function saveQuota() {
 }
 
 function alertBox(msg) { window.alert(msg) }
+
+/* ---------- 限速弹窗 ---------- */
+const limitBox = ref(null)
+const limitKbps = ref(0)
+const limitErr = ref('')
+const limitBusy = ref(false)
+
+/** 把 KB/s 显示成人能读的：2048 → 2 MB/s */
+function fmtKbps(k) {
+  if (!k) return '不限'
+  if (k >= 1024) return `${(k / 1024).toFixed(k % 1024 === 0 ? 0 : 1)} MB/s`
+  return `${k} KB/s`
+}
+
+function editLimit(u) {
+  limitBox.value = u
+  limitKbps.value = u.downloadKbps || 0
+  limitErr.value = ''
+}
+
+async function saveLimit() {
+  limitErr.value = ''
+  const k = Number(limitKbps.value)
+  if (Number.isNaN(k) || k < 0) { limitErr.value = '请输入不小于 0 的数字'; return }
+  limitBusy.value = true
+  try {
+    await api.setUserDownloadLimit(limitBox.value.id, k > 0 ? k : null)
+    limitBox.value = null
+    await load()
+  } catch (e) {
+    limitErr.value = e.message || '保存失败'
+  } finally { limitBusy.value = false }
+}
 
 onMounted(load)
 </script>

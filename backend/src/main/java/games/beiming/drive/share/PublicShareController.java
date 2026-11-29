@@ -27,11 +27,14 @@ public class PublicShareController {
     private final ShareService shares;
     private final FileService files;
     private final BlobStore blobs;
+    private final games.beiming.drive.storage.BandwidthService bandwidth;
 
-    public PublicShareController(ShareService shares, FileService files, BlobStore blobs) {
+    public PublicShareController(ShareService shares, FileService files, BlobStore blobs,
+                                 games.beiming.drive.storage.BandwidthService bandwidth) {
         this.shares = shares;
         this.files = files;
         this.blobs = blobs;
+        this.bandwidth = bandwidth;
     }
 
     @GetMapping("/{id}")
@@ -103,7 +106,7 @@ public class PublicShareController {
         if (!partial) shares.bumpDownload(id);
 
         try (FileChannel ch = blobs.openChannel(node.sha256());
-             OutputStream out = res.getOutputStream()) {
+             OutputStream out = bandwidth.throttle(res.getOutputStream(), bandwidth.kbpsForGuest())) {
             ch.position(start);
             long left = length;
             ByteBuffer buf = ByteBuffer.allocate(256 * 1024);

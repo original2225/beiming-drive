@@ -29,10 +29,13 @@ public class PublicNodeController {
 
     private final FileService files;
     private final BlobStore blobs;
+    private final games.beiming.drive.storage.BandwidthService bandwidth;
 
-    public PublicNodeController(FileService files, BlobStore blobs) {
+    public PublicNodeController(FileService files, BlobStore blobs,
+                                games.beiming.drive.storage.BandwidthService bandwidth) {
         this.files = files;
         this.blobs = blobs;
+        this.bandwidth = bandwidth;
     }
 
     /** 列公开内容。parentId 省略 = 全站公开条目平铺。 */
@@ -104,7 +107,7 @@ public class PublicNodeController {
         res.setHeader("Content-Disposition", "attachment; filename*=UTF-8''" + enc);
 
         try (FileChannel ch = blobs.openChannel(node.sha256());
-             OutputStream out = res.getOutputStream()) {
+             OutputStream out = bandwidth.throttle(res.getOutputStream(), bandwidth.kbpsForGuest())) {
             ch.position(start);
             long left = length;
             ByteBuffer buf = ByteBuffer.allocate(256 * 1024);

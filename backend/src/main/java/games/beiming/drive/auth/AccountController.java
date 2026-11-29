@@ -139,4 +139,16 @@ public class AccountController {
         accounts.setQuota(a.role(), id, req.quota());
         return ApiResponse.ok(null);
     }
+
+    /** 下载限速（KB/s）。kbps 传 null 或 0 = 不限速。 */
+    public record LimitReq(Integer kbps) {}
+
+    @PutMapping("/users/{id}/download-limit")
+    public ApiResponse<Void> setDownloadLimit(@PathVariable long id,
+                                              @RequestBody LimitReq req) {
+        requireAdmin();
+        CurrentUser.Auth a = me();
+        accounts.setDownloadLimit(a.role(), id, req.kbps());
+        return ApiResponse.ok(null);
+    }
 }
