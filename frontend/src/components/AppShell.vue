@@ -15,7 +15,10 @@
         <nav class="mini-nav">
           <button v-for="it in navs" :key="it.key"
                   class="mini-item" :class="{ on: curActive === it.key }"
-                  :title="it.label" @click="go(it.key)">
+                  :aria-label="it.label"
+                  @mouseenter="openTip($event, it.label)" @mouseleave="closeTip"
+                  @focus="openTip($event, it.label)" @blur="closeTip"
+                  @click="go(it.key)">
             <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path :d="it.path" /></svg>
           </button>
         </nav>
@@ -31,8 +34,8 @@
           <!-- 收起态不放头像：只有 32px 大，认不出是谁，还占掉最显眼的位置。
                改成横向电池：百分比写在电池里，数字右边挂一个状态图标。 -->
           <button class="mini-battery" :class="batLevel" :aria-label="batTip"
-                  @mouseenter="openBatTip" @mouseleave="closeBatTip"
-                  @focus="openBatTip" @blur="closeBatTip"
+                  @mouseenter="openTip($event, batTip, 'rich')" @mouseleave="closeTip"
+                  @focus="openTip($event, batTip, 'rich')" @blur="closeTip"
                   @click="router.push('/storage')">
             <!-- 一颗透明电池：内部不填色，占用率只从「边框渐变到哪一格」读出来。
                  框内写已用百分比 —— 收起态空间太小放不下外部文字，
@@ -47,7 +50,10 @@
               </span>
             </span>
           </button>
-          <button class="mini-toggle" title="展开侧栏" @click="collapsed = false">
+          <button class="mini-toggle" aria-label="展开侧栏"
+                  @mouseenter="openTip($event, '展开侧栏')" @mouseleave="closeTip"
+                  @focus="openTip($event, '展开侧栏')" @blur="closeTip"
+                  @click="collapsed = false">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
           </button>
         </div>
@@ -151,13 +157,15 @@
          搜索依赖页面内容，所以只往上抛事件，由当前页决定怎么处理。 -->
     <SideRail @search="$emit('rail-search', $event)" />
 
-    <!-- 电池提示浮层。挂在外壳根上、用 position: fixed：
-         .side 和 .shell 都是 overflow: hidden，浮层若留在电池里，
-         长句子会被侧栏边缘切掉，只剩左边一小截 —— 表现就是一个
-         认不出的深色小块。fixed 不受祖先 overflow 裁切，能伸到侧栏外面。 -->
-    <div v-if="batTipOpen" ref="batTipEl" class="bat-tip" :style="batTipStyle">
-      <b>已用 {{ usedText }}</b>
-      <span>共 {{ quotaText }} · 还剩 {{ freeText }}</span>
+    <!-- 侧栏收起态的悬停提示。挂在外壳根上、position: fixed：
+         .side 和 .shell 都是 overflow: hidden，提示留在侧栏子树里
+         就会被裁成一条认不出的深色窄带。fixed 不受祖先 overflow 裁切。 -->
+    <div v-if="tip" ref="tipEl" class="side-tip" :class="{ rich: tip.rich }" :style="tipStyle">
+      <template v-if="tip.rich">
+        <b>{{ batTipLines.head }}</b>
+        <span>{{ batTipLines.sub }}</span>
+      </template>
+      <template v-else>{{ tip.text }}</template>
     </div>
   </div>
 </template>
@@ -381,36 +389,49 @@ const freeText = computed(() => sizeText((me.value?.storageQuota || 0) - (me.val
 const batTip = computed(() =>
   `已用 ${usedText.value} / 共 ${quotaText.value}（${pct.value}%），还剩 ${freeText.value}`)
 
-/* ---- 电池的提示浮层 ----
-   原来用原生 title。侧栏 overflow: hidden，那句话一长就只剩左边一小截，
-   看着像块认不出的深色方块。改成自己画，position: fixed 逃出裁切。
-   坐标在 mouseenter 时读一次真实矩形：侧栏宽度是过渡动画的，
-   提前算会落在旧位置上。宽度猜不到（字数随容量变），所以先放出去
-   再按实测宽度夹回窗口内，避免右边被切。 */
-const batTipOpen = ref(false)
-const batTipPos = ref({ left: 0, top: 0 })
-const batTipEl = ref(null)
+/* ---- 侧栏收起态的悬停提示 ----
+   为什么不用 CSS ::after 气泡：`.side` 和 `.shell` 都是 overflow: hidden，
+   气泡从侧栏里伸出去就会被裁。78px 宽的栏里，气泡只剩一条被切开的深色窄带 ——
+   用户完全认不出写的是什么（电池、导航图标、展开按钮全是这个毛病）。
+   所以统一成一个 fixed 浮层，挂在外壳根上，不受祖先 overflow 裁切。
 
-function openBatTip(e) {
-  const r = (e && e.currentTarget ? e.currentTarget : null)?.getBoundingClientRect()
-  if (!r) return
-  batTipPos.value = { left: Math.round(r.right + 10), top: Math.round(r.top + r.height / 2) }
-  batTipOpen.value = true
-  // 下一帧量真实宽度，超出窗口就翻到电池左侧
+   `rich: true` 给电池用：两行，第一行是重点数字，第二行是明细。
+   普通图标提示只有一行字，一行就够，硬拆两行反而显得空。 */
+const tip = ref(null)          // { text, rich, left, top }
+const tipEl = ref(null)
+
+function openTip(e, text, rich) {
+  if (!text) return
+  const el = e && e.currentTarget
+  if (!el) return
+  const r = el.getBoundingClientRect()
+  tip.value = { text, rich: rich === 'rich', right: Math.round(r.right + 10),
+                left: Math.round(r.left), top: Math.round(r.top + r.height / 2) }
+  // 下一帧量真实宽度再定位：宽度随字数变，提前算不出来。
+  // 右边放不下就翻到元素左侧，仍放不下就贴窗口右缘。
   requestAnimationFrame(() => {
-    const el = batTipEl.value
-    if (!el) return
-    const w = el.offsetWidth
-    if (batTipPos.value.left + w > window.innerWidth - 8) {
-      batTipPos.value = { left: Math.max(8, Math.round(r.left - w - 10)), top: batTipPos.value.top }
-    }
+    const box = tipEl.value
+    if (!box || !tip.value) return
+    const w = box.offsetWidth
+    const vw = window.innerWidth
+    let x = tip.value.right
+    if (x + w > vw - 8) x = tip.value.left - w - 10
+    if (x < 8) x = Math.max(8, vw - w - 8)
+    tip.value = { ...tip.value, x }
   })
 }
-function closeBatTip() { batTipOpen.value = false }
 
-const batTipStyle = computed(() => ({
-  left: batTipPos.value.left + 'px',
-  top: batTipPos.value.top + 'px',
+function closeTip() { tip.value = null }
+
+/// 电池提示的正文：两行，拆开渲染
+const batTipLines = computed(() => ({
+  head: `已用 ${usedText.value}`,
+  sub: `共 ${quotaText.value} · 还剩 ${freeText.value}`,
+}))
+
+const tipStyle = computed(() => ({
+  left: (tip.value && tip.value.x != null ? tip.value.x : (tip.value ? tip.value.right : 0)) + 'px',
+  top: (tip.value ? tip.value.top : 0) + 'px',
 }))
 </script>
 
@@ -560,10 +581,10 @@ const batTipStyle = computed(() => ({
 }
 .mini-battery:hover { transform: translateY(-1px); }
 
-/* 电池提示浮层：外壳根上、fixed 定位，不受 .side / .shell 的 overflow 裁切。
-   两行：第一行「已用多少」，第二行「共多少 / 还剩多少」——
+/* 侧栏收起态的悬停提示：外壳根上、fixed 定位，不受 .side / .shell 的 overflow 裁切。
+   rich 版（电池）两行：第一行「已用多少」，第二行「共多少 / 还剩多少」——
    一句话串成四段读起来要来回扫，拆两行一眼抓重点。 */
-.bat-tip {
+.side-tip {
   position: fixed; z-index: 320;
   transform: translateY(-50%);
   display: flex; flex-direction: column; gap: 2px;
@@ -573,10 +594,11 @@ const batTipStyle = computed(() => ({
   white-space: nowrap; pointer-events: none;
   box-shadow: 0 10px 26px rgba(15, 21, 38, .3);
 }
-.bat-tip b { font-size: 12.5px; font-weight: 700; letter-spacing: .1px; }
-.bat-tip span { color: #a9b0c8; font-size: 11.5px; }
-/* 小箭头：指向电池那一侧 */
-.bat-tip::before {
+.side-tip:not(.rich) { padding: 6px 10px; font-size: 12.5px; }
+.side-tip b { font-size: 12.5px; font-weight: 700; letter-spacing: .1px; }
+.side-tip span { color: #a9b0c8; font-size: 11.5px; }
+/* 小箭头：指向侧栏那一侧 */
+.side-tip::before {
   content: ''; position: absolute; left: -4px; top: 50%;
   width: 8px; height: 8px; transform: translateY(-50%) rotate(45deg);
   background: #14182b; border-radius: 2px;
@@ -701,29 +723,13 @@ const batTipStyle = computed(() => ({
 .mini-toggle:hover { background: #eef1fa; border-color: var(--line); color: var(--ink); }
 .mini-toggle:hover svg { transform: translateX(1.5px); }
 
-/* 图标条上的悬停标签：78px 放不下文字，用 tooltip 补上名字。
-   纯 CSS 实现，不引第三方库；写右边是因为侧栏在最左。
-
-   ⚠ 电池不在这条规则里：.mini-battery::after 已经用来画「正极」了
-   （3px × 8px 的小凸起），两条规则抢同一个伪元素的结果是
-   正极的 width:3px / height:8px 压住了气泡文字，加上 .side 的
-   overflow:hidden，气泡就只剩一条被切开的深色窄带 —— 看着像块认不出的字。
-   电池的提示走 .bat-tip 那个 fixed 浮层（不受 overflow 裁切）。 */
-.mini-item::after,
-.mini-toggle::after {
-  content: attr(title);
-  position: absolute; left: calc(100% + 10px); top: 50%;
-  transform: translateY(-50%) translateX(-4px);
-  background: rgba(22,25,42,.92); color: #fff;
-  font-size: 12.5px; font-weight: 400;
-  padding: 5px 10px; border-radius: 7px; white-space: nowrap;
-  opacity: 0; pointer-events: none; z-index: 30;
-  transition: opacity .16s ease, transform .16s ease;
-}
-.mini-item:hover::after,
-.mini-toggle:hover::after {
-  opacity: 1; transform: translateY(-50%) translateX(0);
-}
+/* 图标条上的悬停标签（导航图标、展开按钮）已全部改走 .side-tip 那个 fixed 浮层。
+   原来的 CSS ::after 气泡在这里已经被删掉了，原因有两条：
+   1. `.side` 和 `.shell` 都是 overflow: hidden，气泡伸出 78px 侧栏就被裁，
+      只剩一条认不出的深色窄带；
+   2. `.mini-battery::after` 还要用来画电池正极（3px × 8px），
+      两条规则抢同一个伪元素会互相压住尺寸。
+   所以：「提示」和「装饰」不要共用伪元素，提示一律走 fixed 浮层。 */
 .mini-toggle, .mini-battery { position: relative; }
 /* 收起态下，主区顶部那根分隔线不用再画（侧栏已经只剩一条窄边） */
 .shell.side-collapsed .side-brand { padding-bottom: 16px; }
