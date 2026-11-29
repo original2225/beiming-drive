@@ -577,6 +577,137 @@ public class FileService {
     }
 
     /**
+     * 从回收站里单独恢复**一条**（可以是某个已删文件夹里面的子项）。
+     *
+     * <p>和 {@link #restore} 的区别：`restore` 恢复整棵子树（点文件夹 = 整个文件夹回来），
+     * 这个方法只把选中的一条搬回可见空间，其余兄弟继续躺在回收站里。
+     *
+     * <p><b>父目录不在怎么办</b>：这是唯一的难点。一条子项的 original_path 是
+     * {@code /Test/a.txt}，但 `/Test` 本身还在回收站里（甚至可能已被彻底删除）。
+     * 直接搬回去会让它挂在一个不存在的目录下面：列表里看不见、也进不去。
+     * 处理办法是**按需重建父目录链** —— 缺哪层就补哪层，补出来的目录挂在根下，
+     * 用户看到的是「/Test 又出现了，里面只有我挑的那个文件」，符合直觉。
+     *
+     * <p><b>配额</b>：只加这一条子树的字节，不含父目录的兄弟。
+     */
+    @Transactional
+    public Node restoreOne(long userId, long id) {
+        Node n = byId(userId, id);
+        if (!"TRASHED".equals(n.status())) {
+            throw new DriveException(ErrorCode.STATE_CONFLICT, "这一项不在回收站里");
+        }
+        // 自己这条 + 自己的子树（如果它是文件夹，整个文件夹一起回来）
+        List<Node> subtree = jdbc.query(
+                "select * from drv_node where (id=? or path like ?) order by length(path) desc",
+                MAPPER, id, n.path() + "/%");
+        long bytes = subtree.stream()
+                .filter(d -> !d.isDir())
+                .mapToLong(Node::size)
+                .sum();
+
+        String ownOriginal = originalPathOf(subtree, id, n);
+        String parentPath = ownOriginal.contains("/")
+                ? ownOriginal.substring(0, ownOriginal.lastIndexOf('/'))
+                : "/";
+        if (parentPath.isEmpty()) parentPath = "/";
+
+        // 补齐父目录链，返回最终可用的父路径（可能因撞名而改名）
+        String safeParent = ensureDirChain(userId, parentPath);
+        String name = ownOriginal.substring(ownOriginal.lastIndexOf('/') + 1);
+        String targetPath = join(safeParent, name);
+
+        Integer taken = jdbc.queryForObject(
+                "select count(*) from drv_node where path=? and id<>? and status<>'TRASHED'",
+                Integer.class, targetPath, id);
+        if (taken != null && taken > 0) {
+            Long parentId = idOfPath(safeParent);
+            if (parentId != null) {
+                targetPath = freePath(userId, byId(userId, parentId), name, id);
+            }
+        }
+
+        // 先搬子树（各自按自己的 original_path 拼），再搬自己
+        List<Object[]> moves = new ArrayList<>();
+        for (Node d : subtree) {
+            if (d.id() == id) continue;
+            String own = d.originalPath();
+            if (own == null) continue;
+            String rel = own.substring(ownOriginal.length());     // "/x/y"
+            moves.add(new Object[]{targetPath + rel, d.id()});
+        }
+        if (!moves.isEmpty()) {
+            jdbc.batchUpdate("update drv_node set path=? where id=?", moves);
+        }
+        jdbc.update("update drv_node set path=?, name=?, status='READY', trashed_at=null, " +
+                        "original_path=null, parent_id=? where id=?",
+                targetPath, targetPath.substring(targetPath.lastIndexOf('/') + 1),
+                idOfPath(safeParent), id);
+        jdbc.update("update drv_node set status='READY', trashed_at=null, original_path=null " +
+                "where path like ? and id<>?", targetPath + "/%", id);
+
+        adjustQuota(userId, bytes);
+        for (Node d : jdbc.query(
+                "select * from drv_node where id=? or path like ?", MAPPER, id, targetPath + "/%")) {
+            indexPut(d);
+        }
+        return byId(userId, id);
+    }
+
+    /** 按路径找节点 id。找不到返回 null。 */
+    private Long idOfPath(String path) {
+        List<Long> hit = jdbc.queryForList(
+                "select id from drv_node where path=? and status<>'TRASHED'", Long.class, path);
+        return hit.isEmpty() ? null : hit.get(0);
+    }
+
+    /**
+     * 确保 {@code dirPath} 这条目录链在可见空间里存在，返回最终可用的路径。
+     *
+     * <p>逐层往下走：每层存在就继续，不存在就建一个（挂在上一层下面）。
+     * 建的时候如果同名被占（比如同名文件），就用 {@code freePath} 避让。
+     * 返回值和入参可能不同，调用方必须用它算子项路径，不能拿原参数拼。
+     */
+    private String ensureDirChain(long userId, String dirPath) {
+        if (dirPath == null || dirPath.isEmpty() || "/".equals(dirPath)) return "/";
+        String[] segs = dirPath.substring(1).split("/");
+        String cur = "/";
+        for (String seg : segs) {
+            if (seg.isEmpty()) continue;
+            String next = join(cur, seg);
+            Long hit = idOfPath(next);
+            if (hit != null) { cur = next; continue; }
+            // 这层缺了，补一个。挂到 cur 下面。
+            Long parentId = "/".equals(cur) ? null : idOfPath(cur);
+            Node parent = parentId == null ? rootOf(userId) : byId(userId, parentId);
+            String free = freePath(userId, parent, seg, null);
+            long newId = insertDir(userId, parent.id(), seg, free);
+            cur = free;
+        }
+        return cur;
+    }
+
+    /** 建一个目录节点。只给建者全权、不写 everyone —— 和 mkdir 的口径一致。 */
+    private long insertDir(long userId, long parentId, String name, String path) {
+        KeyHolder kh = new GeneratedKeyHolder();
+        jdbc.update(con -> {
+            PreparedStatement ps = con.prepareStatement(
+                    "insert into drv_node(owner_id,parent_id,name,path,kind,size,status) " +
+                            "values (?,?,?,?,'dir',0,'READY')",
+                    new String[]{"id"});
+            ps.setLong(1, userId);
+            ps.setLong(2, parentId);
+            ps.setString(3, name);
+            ps.setString(4, path);
+            return ps;
+        }, kh);
+        long newId = java.util.Objects.requireNonNull(kh.getKey()).longValue();
+        perms.grant(newId, userId, NodePermissionService.Perm.ALL, userId);
+        Node created = byId(userId, newId);
+        indexPut(created);
+        return newId;
+    }
+
+    /**
      * 彻底删除一条。
      *
      * <p>{@code purge} 不管调用者是用户手点还是定时任务，都走同一个入口 ——
@@ -635,6 +766,33 @@ public class FileService {
                         "                where p.id=n.parent_id and p.status='TRASHED') " +
                         "order by n.trashed_at desc",
                 MAPPER, ownerId);
+    }
+
+    /**
+     * 回收站里某个文件夹的**直接子项**。
+     *
+     * <p>为什么需要：删掉一个文件夹后，回收站只列顶层条目（见 {@link #trashList}）——
+     * 那是为了界面清爽，删一个非空文件夹不该在列表里炸出「文件夹 + 它里面每个文件」。
+     * 但用户想从里面挑一两项单独救回来时，就连门都找不到了。
+     * 这个方法提供「进去看看」的入口，配套 {@link #restoreOne} 做单条恢复。
+     *
+     * <p>注意口径：这里不按 {@code owner_id} 过滤，只按路径。
+     * 共享树下 {@code owner_id} 是「谁传的」不是「归谁」，用它过滤会把别人传进这个
+     * 文件夹里的东西藏掉，用户看到的是「明明还有东西却是空文件夹」。
+     */
+    public List<Node> trashChildren(long userId, long dirId) {
+        Node dir = byId(userId, dirId);            // 无权即 404
+        if (!"TRASHED".equals(dir.status())) {
+            throw new DriveException(ErrorCode.STATE_CONFLICT, "这一项不在回收站里");
+        }
+        if (!dir.isDir()) {
+            throw new DriveException(ErrorCode.BAD_REQUEST, "这不是文件夹");
+        }
+        // parent_id 就够了：trash() 搬子树时保留了父子关系，只有 path 变了。
+        return jdbc.query(
+                "select * from drv_node where parent_id=? and status='TRASHED' " +
+                        "order by kind desc, name asc",
+                MAPPER, dirId);
     }
 
     /** 回收站里「顶层条目」的个数与字节，给存储页和清理接口用。口径同 {@link #trashList}。

@@ -2,8 +2,14 @@
   <div class="page home-page">
 
     <!-- 主区内容。外层的 shell/side/main 由 AppShell 提供，
-         这里不要再套 <main>，否则会出现两层 main、padding 叠一次。 -->
-    <div class="content" :class="{ 'intro-main': entering }">
+             这里不要再套 <main>，否则会出现两层 main、padding 叠一次。
+
+             右键挂在整块 .content 上，而不是只挂 .list：
+             空文件夹 / 空回收站渲染的是 .empty 空态块，不是 .list，
+             右键落在那里会一路冒泡到 body，弹出的是浏览器原生菜单。
+             挂在这里之后，行内右键仍然优先（.row 自己有 .prevent.stop）。 -->
+        <div class="content" :class="{ 'intro-main': entering }"
+             @contextmenu.prevent="openCtx(null, $event)">
       <header class="topbar">
         <div class="crumbs">
           <template v-if="view === 'files'">
@@ -14,7 +20,15 @@
                     @click="jumpTo(i)">{{ c.name }}</span>
             </template>
           </template>
-          <span v-else class="crumb cur">回收站</span>
+          <template v-else-if="view === 'trash'">
+            <span class="crumb" :class="{ cur: trashTrail.length === 0 }"
+                  @click="trashUp">回收站</span>
+            <template v-for="(c, i) in trashTrail" :key="c.id">
+              <span class="sep">/</span>
+              <span class="crumb" :class="{ cur: i === trashTrail.length - 1 }"
+                    @click="trashBackTo(i)">{{ c.name }}</span>
+            </template>
+          </template>
         </div>
 
         <div class="top-actions">
@@ -95,7 +109,8 @@
         </div>
         <div v-for="it in items" :key="it.id" class="row" @click="onItemClick(it)"
              :data-node-id="it.id"
-             :class="{ 'ctx-target': ctxMenu && ctxMenu.node && ctxMenu.node.id === it.id }"
+             :class="{ 'ctx-target': ctxMenu && ctxMenu.node && ctxMenu.node.id === it.id, 'row-enterable': view === 'trash' && it.kind === 'dir' }"
+             @dblclick="view === 'trash' && it.kind === 'dir' && enterTrashDir(it)"
              @contextmenu.prevent.stop="openCtx(it, $event)">
           <div class="row-icon" :class="{ 'has-thumb': isImageName(it.name) }">
             <img v-if="isImageName(it.name) && !thumbFailed[it.id]"
@@ -120,7 +135,13 @@
           </div>
           <div class="row-ops" @click.stop>
             <template v-if="view === 'trash'">
-              <button class="btn btn-sm" @click="restore(it)">恢复</button>
+              <!-- 在回收站里进了某个已删文件夹，恢复按钮走「单条恢复」：
+                   只把这一个救回去，其余兄弟留在原地。最外层仍然用「恢复」（整包）。 -->
+              <button v-if="trashTrail.length > 0 && it.kind === 'dir'"
+                      class="btn btn-sm" @click="enterTrashDir(it)">进入</button>
+              <button v-if="trashTrail.length > 0" class="btn btn-sm" @click="restoreOne(it)">恢复此项</button>
+              <button v-else-if="it.kind === 'dir'" class="btn btn-sm" @click="enterTrashDir(it)">查看</button>
+              <button v-if="trashTrail.length === 0" class="btn btn-sm" @click="restore(it)">恢复</button>
               <button class="btn btn-sm btn-danger" @click="purge(it)">彻底删除</button>
             </template>
             <template v-else>
@@ -180,7 +201,14 @@
       <!-- 右键点在某个条目上：ctxMenu.node 有值 -->
       <template v-if="ctxMenu.node">
         <template v-if="view === 'trash'">
-          <div class="ctx-item" @click="ctxDo(restore)">恢复</div>
+          <div v-if="trashTrail.length > 0 && ctxMenu.node.kind === 'dir'" class="ctx-item"
+               @click="ctxDo(enterTrashDir)">进入</div>
+          <div v-else-if="trashTrail.length === 0 && ctxMenu.node.kind === 'dir'" class="ctx-item"
+               @click="ctxDo(enterTrashDir)">查看里面的内容</div>
+          <!-- 进了某个已删文件夹之后，恢复就是「只恢复这一条」；
+               最外层仍然是整包恢复（点文件夹 = 整个文件夹回来）。 -->
+          <div v-if="trashTrail.length > 0" class="ctx-item" @click="ctxDo(restoreOne)">恢复此项</div>
+          <div v-else class="ctx-item" @click="ctxDo(restore)">恢复</div>
           <div class="ctx-sep"></div>
           <div class="ctx-item danger" @click="ctxDo(purge)">彻底删除</div>
         </template>
@@ -472,6 +500,10 @@ const view = ref('files')
 const trashDays = ref(30)
 const currentId = ref(null)
 const trail = ref([])
+/// 回收站里「进去看」的路径。回收站列表只列顶层条目（删一个非空文件夹不该
+/// 在列表里炸出一堆子项），但用户要能从里面单独救回东西，所以给一条能进去的路。
+/// 和 files 视图的 trail 分开存：两者语义不同，混用会在切换视图时串味。
+const trashTrail = ref([])
 const uploads = ref([])
 // 右侧竖栏是否展开（默认收起：顶部头像、底部放大镜）
 const railOpen = ref(false)
@@ -737,6 +769,8 @@ async function openTrash() {
   if (router.currentRoute.value.query.view !== 'trash') {
     router.replace({ path: '/', query: { view: 'trash' } })
   }
+  // 从侧栏重新点「回收站」= 回到回收站最外层，别停在上次进去的那个子目录里
+  trashTrail.value = []
   searching.value = false
   menuFor.value = null
   loading.value = true
@@ -812,6 +846,63 @@ function ctxDo(fn) {
 }
 
 function enterDir(it) { open(it) }
+
+/* ---------------- 回收站：进去看 + 单条恢复 ----------------
+   删掉一个文件夹后，回收站只列它这一条（不列里面的东西，否则一个文件夹
+   能炸出几百行）。但要能进去挑一两个救回来，所以加了这条路径。
+
+   单条恢复时父目录可能还在回收站里，后端会把父目录链自动重建出来
+   （见 FileService.restoreOne），前端只管刷新。 */
+async function enterTrashDir(it) {
+  if (!it || it.kind !== 'dir') return
+  trashTrail.value = [...trashTrail.value, { id: it.id, name: it.name }]
+  await loadTrashChildren(it.id)
+}
+
+async function loadTrashChildren(dirId) {
+  menuFor.value = null
+  loading.value = true
+  try {
+    items.value = await api.trashChildren(dirId)
+  } catch (e) {
+    showToast(e.message || '读取失败', 'err')
+    items.value = []
+  } finally {
+    loading.value = false
+  }
+}
+
+/// 回到回收站上一层
+async function trashUp() {
+  if (!trashTrail.value.length) return
+  trashTrail.value = trashTrail.value.slice(0, -1)
+  if (trashTrail.value.length) {
+    await loadTrashChildren(trashTrail.value[trashTrail.value.length - 1].id)
+  } else {
+    await openTrash()
+  }
+}
+
+/// 面包屑：回到第 i 层（点「回收站」本身走 trashUp）
+async function trashBackTo(i) {
+  trashTrail.value = trashTrail.value.slice(0, i + 1)
+  await loadTrashChildren(trashTrail.value[trashTrail.value.length - 1].id)
+}
+
+async function restoreOne(it) {
+  try {
+    await api.restoreOne(it.id)
+    showToast(`已恢复「${it.name}」`)
+    // 留在原地刷新：用户常常要连续挑好几个
+    if (trashTrail.value.length) {
+      await loadTrashChildren(trashTrail.value[trashTrail.value.length - 1].id)
+    } else {
+      await openTrash()
+    }
+  } catch (e) {
+    showToast(e.message || '恢复失败', 'err')
+  }
+}
 
 function closeCtx(e) {
   if (!ctxMenu.value) return

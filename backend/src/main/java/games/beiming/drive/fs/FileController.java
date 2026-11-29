@@ -191,6 +191,29 @@ public class FileController {
         return ApiResponse.ok(files.trashList(currentUser.require().userId()));
     }
 
+    /**
+     * 回收站里某个文件夹的直接子项。
+     *
+     * <p>删掉文件夹后回收站只列顶层条目，用户想从里面单独救回一两个文件就找不到入口。
+     * 这条提供「进去看看」的能力，配套下面的单条恢复。
+     */
+    @GetMapping("/trash/{id}/children")
+    public ApiResponse<List<FileService.Node>> trashChildren(@PathVariable long id) {
+        return ApiResponse.ok(files.trashChildren(currentUser.require().userId(), id));
+    }
+
+    /**
+     * 单独恢复回收站里的一条（可以是被删文件夹里面的子项）。
+     *
+     * <p>和 POST /{id}/restore 的区别：那个恢复整棵子树，这个只恢复选中的一条。
+     * 父目录如果还在回收站里，会自动把父目录链重建出来（挂在根下），
+     * 否则恢复出来的东西没有着落点，列表里根本看不见。
+     */
+    @PostMapping("/trash/{id}/restore-one")
+    public ApiResponse<FileService.Node> restoreOne(@PathVariable long id) {
+        return ApiResponse.ok(files.restoreOne(currentUser.require().userId(), id));
+    }
+
     /* ---------- 历史版本 ---------- */
 
     /**

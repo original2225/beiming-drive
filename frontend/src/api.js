@@ -85,6 +85,10 @@ export const api = {
     request(`/files/${id}/visibility`, { method: 'PATCH', body: { isPublic } }),
   trash: (id) => request(`/files/${id}`, { method: 'DELETE' }),
   restore: (id) => request(`/files/${id}/restore`, { method: 'POST' }),
+  // 回收站里进入某个已删文件夹看子项（回收站列表只列顶层，这是进去的入口）
+  trashChildren: (id) => request(`/files/trash/${id}/children`),
+  // 只恢复选中的这一条；父目录若还在回收站会被自动重建
+  restoreOne: (id) => request(`/files/trash/${id}/restore-one`, { method: 'POST' }),
   purge: (id) => request(`/files/${id}/purge`, { method: 'DELETE' }),
   /** 清空回收站。返回 { purgedEntries, blobsReleased, freedBytes } */
   emptyTrash: () => request('/files/trash', { method: 'DELETE' }),
