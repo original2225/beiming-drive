@@ -104,13 +104,20 @@ docker compose -f compose.prod.yml logs -f app
 | `blobs` | 文件实体，按 sha256 分层存储 |
 | `remote` | 远程下载的临时分片 |
 
-备份就备份这三个卷。`blobs` 是重点，丢了文件内容就没了。
+备份就备份 `pgdata` 和 `blobs` 两个卷。**`searchidx` 不用备**（Lucene 索引是派生数据，启动时按库内节点数自动重建），**`remote` 也不用**（远程下载临时分片）。
+
+用脚本，别手工敲（`scripts/backup.py`）：
 
 ```bash
-# 备份 blobs
-docker run --rm -v beiming-drive_blobs:/data -v $(pwd):/backup alpine \
-  tar czf /backup/blobs-$(date +%F).tar.gz -C /data .
+python scripts/backup.py backup    # 备份到 backups/<时间戳>/，自动只留最近 7 份
+python scripts/backup.py verify    # 恢复演练：灌进临时库比对行数，绝不碰生产库
+python scripts/backup.py list      # 看已有备份
+python scripts/backup.py restore <名字> --yes   # 真恢复（会先停 app）
 ```
+
+`backup` 产出：`db.dump`（`pg_dump -Fc`，不是直接拷 pgdata——运行中的库直接 tar 会抓到撕裂状态）、`blobs.tar.gz`、`manifest.json`（各表行数，供恢复后比对）。
+
+已挂定时任务：**每天 04:00 自动备份**、**每周日 05:00 自动恢复演练**。演练不通过要当事故查，别以为"文件在就算备好了"。
 
 ### 常用运维
 

@@ -26,3 +26,5 @@ shot-*.png
 cache/*
 !cache/rail_style.txt
 !cache/rail_tpl.txt
+# 备份产物不入库（含数据库导出与文件实体）
+backups/
