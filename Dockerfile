@@ -32,15 +32,16 @@ WORKDIR /app
 # Docker 创建新具名卷时会复制镜像内该目录的属主/权限；目录不存在时卷归 root，
 # 而进程以 drive 身份跑 → Lucene 写 write.lock 直接 AccessDeniedException。
 RUN addgroup -S drive && adduser -S -G drive drive \
- && mkdir -p /data/blobs /data/remote /data/search-index /app/web \
+ && mkdir -p /data/blobs /data/remote /data/search-index /data/thumbs /app/web \
  && chown -R drive:drive /data /app
 
 COPY --from=api /build/target/beiming-drive-*.jar /app/app.jar
 COPY --from=web /build/dist /app/web
 
-ENV JAVA_OPTS="-XX:MaxRAMPercentage=75 -Dfile.encoding=UTF-8" \
+ENV JAVA_OPTS="-XX:MaxRAMPercentage=75 -Dfile.encoding=UTF-8 -Djava.awt.headless=true" \
     DRIVE_WEB_DIST=/app/web \
     DRIVE_STORAGE_ROOT=/data/blobs \
+    DRIVE_STORAGE_THUMBS=/data/thumbs \
     DRIVE_WORK_DIR=/data/remote \
     DRIVE_SEARCH_INDEX=/data/search-index \
     TZ=Asia/Shanghai

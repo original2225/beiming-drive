@@ -29,14 +29,17 @@ public class UploadService {
     private final FileService fileService;
     private final Path stagingDir;
     private final int defaultChunkSize;
+    private final games.beiming.drive.storage.ThumbService thumbs;
 
     public UploadService(JdbcTemplate jdbc, FileService fileService,
                          @Value("${drive.storage.root}") String root,
-                         @Value("${drive.upload.default-chunk-size:8388608}") int defaultChunkSize) {
+                         @Value("${drive.upload.default-chunk-size:8388608}") int defaultChunkSize,
+                         games.beiming.drive.storage.ThumbService thumbs) {
         this.jdbc = jdbc;
         this.fileService = fileService;
         this.stagingDir = Paths.get(root).toAbsolutePath().resolveSibling("staging");
         this.defaultChunkSize = defaultChunkSize;
+        this.thumbs = thumbs;
         try {
             Files.createDirectories(stagingDir);
         } catch (IOException e) {
@@ -170,6 +173,9 @@ public class UploadService {
 
         FileService.Node node = fileService.putFile(ownerId, parentId, name,
                 guessMime(name), stored.sha256(), stored.size());
+
+        // 缩略图在 putFile 返回之后做 —— 此时事务已提交，生成失败也污染不到文件记录
+        thumbs.onFileWritten(node.id(), stored.sha256(), node.mime(), node.name());
 
         jdbc.update("update drv_upload set status='DONE', updated_at=now() where id=?", uploadId);
         cleanupParts(uploadId, total);

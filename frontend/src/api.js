@@ -211,4 +211,10 @@ export function previewUrl(id) {
   return `${BASE}/files/${id}/preview?access_token=${encodeURIComponent(token)}`;
 }
 
+/** 缩略图地址。必须带 access_token —— <img src> 发不出 Authorization 头。
+ *  没有缩略图时后端回 404，前端 onerror 回退到 emoji 图标。 */
+export function thumbUrl(id) {
+  return `${BASE}/files/${id}/thumb?access_token=${encodeURIComponent(token)}`;
+}
+
 export { ApiError };

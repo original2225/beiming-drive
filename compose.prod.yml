@@ -48,6 +48,9 @@ services:
       # Lucene 索引也要持久化：丢了能在启动时自动重建，但重建对几万条数据
       # 要花几秒，且重建期间搜索是空的，没必要每次重建都付这个代价
       - searchidx:/data/search-index
+      # 缩略图单独一个卷：它是派生数据，不能放进 blobs 卷
+      # （BlobGcService 会把 blobs 里没有节点引用的 64 位 hex 文件当孤儿删掉）
+      - thumbs:/data/thumbs
     restart: unless-stopped
     networks: [drive]
 
@@ -56,6 +59,7 @@ volumes:
   blobs:
   remote:
   searchidx:
+  thumbs:
 
 networks:
   drive:

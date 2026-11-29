@@ -97,7 +97,12 @@
              :data-node-id="it.id"
              :class="{ 'ctx-target': ctxMenu && ctxMenu.node && ctxMenu.node.id === it.id }"
              @contextmenu.prevent.stop="openCtx(it, $event)">
-          <div class="row-icon">{{ it.kind === 'dir' ? '📁' : fileIcon(it.name) }}</div>
+          <div class="row-icon" :class="{ 'has-thumb': isImageName(it.name) }">
+            <img v-if="isImageName(it.name) && !thumbFailed[it.id]"
+                 :src="thumbUrl(it.id)" :alt="it.name"
+                 class="row-thumb" @error="thumbFailed[it.id] = true" />
+            <template v-else>{{ it.kind === 'dir' ? '📁' : fileIcon(it.name) }}</template>
+          </div>
           <div class="row-name" :title="it.name">{{ it.name }}</div>
           <div class="row-path muted" v-if="searching" :title="parentPathOf(it.path)">
             {{ parentPathOf(it.path) }}
@@ -409,7 +414,7 @@
 <script setup>
 import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
-import { api, setToken, getToken, downloadUrl, previewUrl } from '../api.js'
+import { api, setToken, getToken, downloadUrl, previewUrl, thumbUrl } from '../api.js'
 
 const router = useRouter()
 const CHUNK = 8 * 1024 * 1024
@@ -637,6 +642,16 @@ function fileIcon(name) {
   if (e === 'pdf') return '📕'
   return '📄'
 }
+
+/** 有缩略图的扩展名。svg 不算：ImageIO 不处理它，后端也不生成。 */
+function isImageName(name) {
+  const e = (name.split('.').pop() || '').toLowerCase()
+  return ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'tif', 'tiff'].includes(e)
+}
+
+/** 缩略图加载失败的节点 id → 记住并回退到 emoji。
+ *  用响应式对象而不是数组：按 id 判断是 O(1)，列表长了也不会卡。 */
+const thumbFailed = ref({})
 function parentPathOf(p) {
   const i = p.lastIndexOf('/')
   return i <= 0 ? '/' : p.slice(0, i)
@@ -1594,6 +1609,12 @@ onUnmounted(() => {
 .row:hover { border-color: #d8dcef; box-shadow: 0 2px 10px rgba(22,25,42,.05); }
 .row { position: relative; }
 .row-icon { font-size: 19px; line-height: 1; width: 24px; text-align: center; flex-shrink: 0; }
+/* 有缩略图时图标列加宽一点，但只在图片行生效，其余行保持原宽度 */
+.row-icon.has-thumb { width: 36px; display: flex; align-items: center; justify-content: center; }
+.row-thumb {
+  width: 34px; height: 26px; object-fit: cover; border-radius: 5px;
+  background: #f1f3f8; border: 1px solid var(--line); display: block;
+}
 /* 名称是主信息，必须优先拿宽度：flex-basis 0 + 高 grow + min-width 下限，
    否则窄窗口下会被固定列挤成 0（实测 766px 窗口时宽度真的是 0）。 */
 .row-name { flex: 1 1 0; min-width: 120px; font-weight: 500; overflow: hidden;

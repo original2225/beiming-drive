@@ -24,16 +24,19 @@ public class FileController {
     private final BlobStore blobs;
     private final CurrentUser currentUser;
     private final ZipService zips;
+    private final games.beiming.drive.storage.ThumbService thumbs;
     private final int trashRetentionDays;
 
     public FileController(FileService files, FsPurgeService purge, BlobStore blobs,
                           CurrentUser currentUser, ZipService zips,
+                          games.beiming.drive.storage.ThumbService thumbs,
                           @org.springframework.beans.factory.annotation.Value("${drive.trash.retention-days:30}") int trashRetentionDays) {
         this.files = files;
         this.purge = purge;
         this.blobs = blobs;
         this.currentUser = currentUser;
         this.zips = zips;
+        this.thumbs = thumbs;
         this.trashRetentionDays = trashRetentionDays;
     }
 
@@ -105,8 +108,11 @@ public class FileController {
         Long pid = parseParentId(parentId);
         try (var in = file.getInputStream()) {
             BlobStore.Stored st = blobs.put(in);
-            return ApiResponse.ok(files.putFile(uid, pid, name,
-                    file.getContentType(), st.sha256(), st.size()));
+            FileService.Node node = files.putFile(uid, pid, name,
+                    file.getContentType(), st.sha256(), st.size());
+            // putFile 已提交，这里再生成缩略图（失败不影响上传结果）
+            thumbs.onFileWritten(node.id(), st.sha256(), node.mime(), node.name());
+            return ApiResponse.ok(node);
         } catch (IOException e) {
             throw new DriveException(ErrorCode.STORAGE_ERROR, e.getMessage());
         }
