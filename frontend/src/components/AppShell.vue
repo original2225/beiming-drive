@@ -30,7 +30,9 @@
         <div class="mini-foot">
           <!-- 收起态不放头像：只有 32px 大，认不出是谁，还占掉最显眼的位置。
                改成横向电池：百分比写在电池里，数字右边挂一个状态图标。 -->
-          <button class="mini-battery" :class="batLevel" :title="batTip"
+          <button class="mini-battery" :class="batLevel" :aria-label="batTip"
+                  @mouseenter="openBatTip" @mouseleave="closeBatTip"
+                  @focus="openBatTip" @blur="closeBatTip"
                   @click="router.push('/storage')">
             <!-- 一颗透明电池：内部不填色，占用率只从「边框渐变到哪一格」读出来。
                  框内写已用百分比 —— 收起态空间太小放不下外部文字，
@@ -148,6 +150,15 @@
          展开/收起状态也不会因为切页被重置。
          搜索依赖页面内容，所以只往上抛事件，由当前页决定怎么处理。 -->
     <SideRail @search="$emit('rail-search', $event)" />
+
+    <!-- 电池提示浮层。挂在外壳根上、用 position: fixed：
+         .side 和 .shell 都是 overflow: hidden，浮层若留在电池里，
+         长句子会被侧栏边缘切掉，只剩左边一小截 —— 表现就是一个
+         认不出的深色小块。fixed 不受祖先 overflow 裁切，能伸到侧栏外面。 -->
+    <div v-if="batTipOpen" ref="batTipEl" class="bat-tip" :style="batTipStyle">
+      <b>已用 {{ usedText }}</b>
+      <span>共 {{ quotaText }} · 还剩 {{ freeText }}</span>
+    </div>
   </div>
 </template>
 
@@ -369,6 +380,38 @@ const batLevel = computed(() => {
 const freeText = computed(() => sizeText((me.value?.storageQuota || 0) - (me.value?.storageUsed || 0)))
 const batTip = computed(() =>
   `已用 ${usedText.value} / 共 ${quotaText.value}（${pct.value}%），还剩 ${freeText.value}`)
+
+/* ---- 电池的提示浮层 ----
+   原来用原生 title。侧栏 overflow: hidden，那句话一长就只剩左边一小截，
+   看着像块认不出的深色方块。改成自己画，position: fixed 逃出裁切。
+   坐标在 mouseenter 时读一次真实矩形：侧栏宽度是过渡动画的，
+   提前算会落在旧位置上。宽度猜不到（字数随容量变），所以先放出去
+   再按实测宽度夹回窗口内，避免右边被切。 */
+const batTipOpen = ref(false)
+const batTipPos = ref({ left: 0, top: 0 })
+const batTipEl = ref(null)
+
+function openBatTip(e) {
+  const r = (e && e.currentTarget ? e.currentTarget : null)?.getBoundingClientRect()
+  if (!r) return
+  batTipPos.value = { left: Math.round(r.right + 10), top: Math.round(r.top + r.height / 2) }
+  batTipOpen.value = true
+  // 下一帧量真实宽度，超出窗口就翻到电池左侧
+  requestAnimationFrame(() => {
+    const el = batTipEl.value
+    if (!el) return
+    const w = el.offsetWidth
+    if (batTipPos.value.left + w > window.innerWidth - 8) {
+      batTipPos.value = { left: Math.max(8, Math.round(r.left - w - 10)), top: batTipPos.value.top }
+    }
+  })
+}
+function closeBatTip() { batTipOpen.value = false }
+
+const batTipStyle = computed(() => ({
+  left: batTipPos.value.left + 'px',
+  top: batTipPos.value.top + 'px',
+}))
 </script>
 
 <style scoped>
@@ -517,6 +560,28 @@ const batTip = computed(() =>
 }
 .mini-battery:hover { transform: translateY(-1px); }
 
+/* 电池提示浮层：外壳根上、fixed 定位，不受 .side / .shell 的 overflow 裁切。
+   两行：第一行「已用多少」，第二行「共多少 / 还剩多少」——
+   一句话串成四段读起来要来回扫，拆两行一眼抓重点。 */
+.bat-tip {
+  position: fixed; z-index: 320;
+  transform: translateY(-50%);
+  display: flex; flex-direction: column; gap: 2px;
+  padding: 8px 11px; border-radius: 10px;
+  background: #14182b; color: #fff;
+  font-size: 12px; line-height: 1.45;
+  white-space: nowrap; pointer-events: none;
+  box-shadow: 0 10px 26px rgba(15, 21, 38, .3);
+}
+.bat-tip b { font-size: 12.5px; font-weight: 700; letter-spacing: .1px; }
+.bat-tip span { color: #a9b0c8; font-size: 11.5px; }
+/* 小箭头：指向电池那一侧 */
+.bat-tip::before {
+  content: ''; position: absolute; left: -4px; top: 50%;
+  width: 8px; height: 8px; transform: translateY(-50%) rotate(45deg);
+  background: #14182b; border-radius: 2px;
+}
+
 /* 渐变边框的做法：两层叠加。
    外层是 conic 渐变当「颜料」，内层用背景色挖空中心，
    只剩 1.5px 的边 —— 这样边框本身就是渐变，且内部是透明的。
@@ -636,11 +701,16 @@ const batTip = computed(() =>
 .mini-toggle:hover { background: #eef1fa; border-color: var(--line); color: var(--ink); }
 .mini-toggle:hover svg { transform: translateX(1.5px); }
 
-/* 图标条上的悬停标签：64px 放不下文字，用 tooltip 补上名字。
-   纯 CSS 实现，不引第三方库；写右边是因为侧栏在最左。 */
+/* 图标条上的悬停标签：78px 放不下文字，用 tooltip 补上名字。
+   纯 CSS 实现，不引第三方库；写右边是因为侧栏在最左。
+
+   ⚠ 电池不在这条规则里：.mini-battery::after 已经用来画「正极」了
+   （3px × 8px 的小凸起），两条规则抢同一个伪元素的结果是
+   正极的 width:3px / height:8px 压住了气泡文字，加上 .side 的
+   overflow:hidden，气泡就只剩一条被切开的深色窄带 —— 看着像块认不出的字。
+   电池的提示走 .bat-tip 那个 fixed 浮层（不受 overflow 裁切）。 */
 .mini-item::after,
-.mini-toggle::after,
-.mini-battery::after {
+.mini-toggle::after {
   content: attr(title);
   position: absolute; left: calc(100% + 10px); top: 50%;
   transform: translateY(-50%) translateX(-4px);
@@ -651,8 +721,7 @@ const batTip = computed(() =>
   transition: opacity .16s ease, transform .16s ease;
 }
 .mini-item:hover::after,
-.mini-toggle:hover::after,
-.mini-battery:hover::after {
+.mini-toggle:hover::after {
   opacity: 1; transform: translateY(-50%) translateX(0);
 }
 .mini-toggle, .mini-battery { position: relative; }
