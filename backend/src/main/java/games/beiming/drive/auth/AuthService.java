@@ -21,12 +21,15 @@ public class AuthService {
     private final JdbcTemplate jdbc;
     private final JwtService jwt;
     private final RegisterWhitelistService whitelist;
+    private final LoginGuardService guard;
     private final BCryptPasswordEncoder hasher = new BCryptPasswordEncoder(10);
 
-    public AuthService(JdbcTemplate jdbc, JwtService jwt, RegisterWhitelistService whitelist) {
+    public AuthService(JdbcTemplate jdbc, JwtService jwt, RegisterWhitelistService whitelist,
+                       LoginGuardService guard) {
         this.jdbc = jdbc;
         this.jwt = jwt;
         this.whitelist = whitelist;
+        this.guard = guard;
     }
 
     public record UserRow(long id, String email, String nickname, String passwordHash,
@@ -103,20 +106,42 @@ public class AuthService {
         return login(email, password);
     }
 
-    @Transactional
+    /** 旧签名（无 IP）。保留给测试与内部调用；**同样不能加 @Transactional**。 */
     public LoginResult login(String email, String password) {
+        return login(email, password, null);
+    }
+
+    /**
+     * 登录 + 防爆破。
+     *
+     * <p><b>顺序很重要</b>：先 checkAllowed（超限直接拒），再验密码，最后才 record。
+     * 并且**这个方法不加 @Transactional** —— 失败记录必须落库，不能跟着抛出的异常回滚
+     * （密码找回上踩过一次，见 PasswordResetService.verify 的注释）。
+     *
+     * <p>「邮箱不存在」与「密码错」返回同一个错误码，且都记失败 —— 否则
+     * 「这个邮箱没被计数」就等于告诉攻击者它不存在。
+     */
+    public LoginResult login(String email, String password, String ip) {
+        guard.checkAllowed(email, ip);
+
         List<UserRow> rows = jdbc.query(
                 "select * from drv_user where email = ?", USER_MAPPER, email);
         if (rows.isEmpty()) {
+            guard.recordFailure(email, ip);
             throw new DriveException(ErrorCode.BAD_CREDENTIALS);
         }
         UserRow u = rows.get(0);
         if (!hasher.matches(password, u.passwordHash())) {
+            guard.recordFailure(email, ip);
             throw new DriveException(ErrorCode.BAD_CREDENTIALS);
         }
         if (!"ACTIVE".equals(u.status())) {
+            // 账号被禁：不记成「失败」（否则正常输入的人会被自己的账号状态锁上加锁），
+            // 但要留下审计痕迹，方便管理员解释「我密码没错为什么进不去」。
             throw new DriveException(ErrorCode.ACCOUNT_DISABLED);
         }
+
+        guard.recordSuccess(email, ip);
 
         JwtService.Issued issued = jwt.issue(u.id(), u.role());
         jdbc.update("insert into drv_session(user_id, token_id, expires_at) values (?,?,?)",

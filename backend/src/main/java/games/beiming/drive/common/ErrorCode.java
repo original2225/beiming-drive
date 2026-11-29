@@ -19,6 +19,7 @@ public enum ErrorCode {
     UNAUTHORIZED(41000, "未登录或登录已失效"),
     BAD_CREDENTIALS(41001, "邮箱或密码不正确"),
     ACCOUNT_DISABLED(41002, "账号已被禁用"),
+    TOO_MANY_ATTEMPTS(41003, "尝试次数过多，请稍后再试"),
 
     UPLOAD_SESSION_GONE(45000, "上传会话已失效"),
     CHUNK_OUT_OF_RANGE(45001, "分片序号越界"),

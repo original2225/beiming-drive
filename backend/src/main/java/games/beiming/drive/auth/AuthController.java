@@ -23,11 +23,29 @@ public class AuthController {
     private final AuthService authService;
     private final AvatarService avatarService;
     private final CurrentUser currentUser;
+    private final AuditService audit;
 
-    public AuthController(AuthService authService, AvatarService avatarService, CurrentUser currentUser) {
+    public AuthController(AuthService authService, AvatarService avatarService,
+                          CurrentUser currentUser, AuditService audit) {
         this.authService = authService;
         this.avatarService = avatarService;
         this.currentUser = currentUser;
+        this.audit = audit;
+    }
+
+    /**
+     * 客户端 IP：优先 X-Forwarded-For 首个地址（反代/隧道场景），回退 remoteAddr。
+     * 只用于限速分桶与审计，不参与鉴权 —— 所以取错不会造成越权，最多限速分组不准。
+     */
+    static String clientIp(jakarta.servlet.http.HttpServletRequest req) {
+        if (req == null) return null;
+        String xff = req.getHeader("X-Forwarded-For");
+        if (xff != null && !xff.isBlank()) {
+            int comma = xff.indexOf(',');
+            String first = (comma >= 0 ? xff.substring(0, comma) : xff).trim();
+            if (!first.isEmpty()) return first;
+        }
+        return req.getRemoteAddr();
     }
 
     public record RegisterReq(
@@ -45,8 +63,28 @@ public class AuthController {
     }
 
     @PostMapping("/login")
-    public ApiResponse<AuthService.LoginResult> login(@Valid @RequestBody LoginReq req) {
-        return ApiResponse.ok(authService.login(req.email(), req.password()));
+    public ApiResponse<AuthService.LoginResult> login(@Valid @RequestBody LoginReq req,
+                                                     jakarta.servlet.http.HttpServletRequest httpReq) {
+        String ip = clientIp(httpReq);
+        try {
+            AuthService.LoginResult r = authService.login(req.email(), req.password(), ip);
+            audit.ok(r.user().id(), AuditService.LOGIN_OK, null,
+                    Map.of("email", AuditService.normForAudit(req.email()), "ip", safe(ip)));
+            return ApiResponse.ok(r);
+        } catch (DriveException e) {
+            // 失败也要留痕：谁在什么时候从哪个 IP 试了哪个邮箱。
+            // 邮箱可能不存在 —— 这正是要记的（撞库往往拿一堆不存在的邮箱试）。
+            Long uid = null;   // 失败时按定义不知道是谁，user_id 留空
+            boolean locked = e.errorCode() == ErrorCode.TOO_MANY_ATTEMPTS;
+            audit.log(uid, locked ? AuditService.LOGIN_LOCKED : AuditService.LOGIN_FAIL,
+                    null, false, Map.of("email", AuditService.normForAudit(req.email()),
+                            "ip", safe(ip), "reason", e.errorCode().name()));
+            throw e;
+        }
+    }
+
+    private static String safe(String s) {
+        return s == null ? "" : s;
     }
 
     @PostMapping("/logout")
