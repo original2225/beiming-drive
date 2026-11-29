@@ -54,6 +54,30 @@ public class ZipService {
     }
 
     /**
+     * 只做校验，不写一个字节。
+     *
+     * <p>为什么必须单独暴露：controller 一旦 {@code res.setStatus(200)} 并拿了
+     * {@code getOutputStream()}，响应就提交了 —— 之后校验抛异常也改不回 400，
+     * 客户端收到的是「200 + 空响应体」。空 ids、超上限这些本该报错的情况
+     * 就变成静默的空下载，看起来像「点了没反应」。
+     * 所以 controller 必须在设响应头之前先调这个方法。
+     */
+    public void validate(long userId, boolean admin, List<Long> nodeIds) {
+        if (nodeIds == null || nodeIds.isEmpty()) {
+            throw new DriveException(ErrorCode.BAD_REQUEST, "没有选中任何文件");
+        }
+        if (nodeIds.size() > MAX_ENTRIES) {
+            throw new DriveException(ErrorCode.BAD_REQUEST,
+                    "一次最多打包 " + MAX_ENTRIES + " 项，请分批下载");
+        }
+        // 顺带把每个 id 过一遍 byId（无权在这里就 404），
+        // 免得流已经开了才发现某个文件看不见。
+        for (Long id : nodeIds) {
+            files.byId(userId, id);
+        }
+    }
+
+    /**
      * 把给定节点打包写入 out。
      *
      * @param userId    当前用户（权限判定基准）

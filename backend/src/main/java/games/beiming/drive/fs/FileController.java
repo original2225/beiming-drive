@@ -238,6 +238,12 @@ public class FileController {
         String base = (req.name() == null || req.name().isBlank()) ? "打包下载" : req.name().trim();
         String fileName = base + ".zip";
 
+        // ⚠ 校验必须在设状态码和拿输出流之前跑完。
+        // 顺序反了的话：状态 200 已经写进响应头 → 输出流已开启 → 校验抛异常时
+        // 响应已经提交，状态码改不回去，客户端收到的是「200 + 空响应体」。
+        // 空 ids、超上限这些本该 400 的错误就全变成了静默的空下载。
+        zips.validate(who.userId(), who.isAdmin(), req.ids());
+
         res.setStatus(jakarta.servlet.http.HttpServletResponse.SC_OK);
         res.setContentType("application/zip");
         // 不设 Content-Length：zip 边算边写，长度事先未知
