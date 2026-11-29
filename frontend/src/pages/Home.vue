@@ -92,7 +92,32 @@
 
       <div v-else class="list" :class="{ 'trash-view': view === 'trash' }"
            @contextmenu.self.prevent="openCtx(null, $event)">
+        <!-- 批量操作条：只在有选中时出现，不占常态空间。
+             钉在列表上方（sticky），滚动列表时它跟着走 —— 勾了一屏文件后
+             要执行「打包下载」，按钮不该被滚到看不见的地方。 -->
+        <transition name="pickbar">
+          <div v-if="picked.size > 0" class="pick-bar">
+            <span class="pick-count">已选 <b>{{ picked.size }}</b> 项</span>
+            <span class="pick-sep"></span>
+            <button class="pick-btn" @click="togglePickAll">
+              {{ allPicked ? '取消全选' : '全选本页' }}
+            </button>
+            <button class="pick-btn" @click="clearPick">取消选择</button>
+            <span class="pick-spacer"></span>
+            <button v-if="view !== 'trash'" class="pick-btn" @click="pickDownloadZip">打包下载</button>
+            <button v-if="view === 'trash'" class="pick-btn danger" @click="pickPurge">彻底删除</button>
+            <button v-else class="pick-btn danger" @click="pickRemove">移入回收站</button>
+          </div>
+        </transition>
         <div class="thead">
+          <!-- 全选。三态语义（全未选 / 部分选 / 全选）用一个原生 indeterminate 表达，
+               比画三套图标省事，而且屏幕阅读器也认。 -->
+          <div class="th th-pick">
+            <input type="checkbox" class="pick-box" :checked="allPicked" :indeterminate.prop="somePicked"
+                   :disabled="!pickableItems.length"
+                   :title="allPicked ? '取消全选' : '全选'"
+                   @change="togglePickAll" @click.stop />
+          </div>
           <div class="th th-name-group" @click="setSort('name')">
             <span class="th-icon-inline"></span>
             <span>名称<i v-if="orderBy === 'name'">{{ dir === 'asc' ? '↑' : '↓' }}</i></span>
@@ -109,9 +134,15 @@
         </div>
         <div v-for="it in items" :key="it.id" class="row" @click="onItemClick(it)"
              :data-node-id="it.id"
-             :class="{ 'ctx-target': ctxMenu && ctxMenu.node && ctxMenu.node.id === it.id, 'row-enterable': view === 'trash' && it.kind === 'dir' }"
+             :class="{ 'ctx-target': ctxMenu && ctxMenu.node && ctxMenu.node.id === it.id,
+                       'row-enterable': view === 'trash' && it.kind === 'dir',
+                       'row-picked': isPicked(it) }"
              @dblclick="view === 'trash' && it.kind === 'dir' && enterTrashDir(it)"
              @contextmenu.prevent.stop="openCtx(it, $event)">
+          <div class="row-pick">
+            <input type="checkbox" class="pick-box" :checked="isPicked(it)"
+                   @click.stop @change="togglePick(it)" />
+          </div>
           <div class="row-icon" :class="{ 'has-thumb': isImageName(it.name) }">
             <img v-if="isImageName(it.name) && !thumbFailed[it.id]"
                  :src="thumbUrl(it.id)" :alt="it.name"
@@ -504,6 +535,43 @@ const trail = ref([])
 /// 在列表里炸出一堆子项），但用户要能从里面单独救回东西，所以给一条能进去的路。
 /// 和 files 视图的 trail 分开存：两者语义不同，混用会在切换视图时串味。
 const trashTrail = ref([])
+
+/* ---------------- 多选 ----------------
+   为什么用 Map 存 id 而不是给节点打 selected 标记：
+   列表会被刷新（上传完成、切目录、轮询）替换成新对象，标记在旧对象上就丢了。
+   用 id 集合，刷新后还是同一批 id 就仍然选中——用户不会因为一次自动刷新
+   发现自己勾的东西全没了。
+
+   只存 id 不存对象，还有个好处：删除/移动之后不用清理集合，
+   `pickableItems` 每次从当前 items 里现算，自然就对不上了。 */
+const picked = ref(new Set())
+
+const pickableItems = computed(() => items.value)
+const allPicked = computed(() =>
+  pickableItems.value.length > 0 && pickableItems.value.every(i => picked.value.has(i.id)))
+const somePicked = computed(() =>
+  picked.value.size > 0 && !allPicked.value)
+
+function isPicked(it) { return picked.value.has(it.id) }
+
+function togglePick(it) {
+  const next = new Set(picked.value)
+  if (next.has(it.id)) next.delete(it.id)
+  else next.add(it.id)
+  picked.value = next
+}
+
+/// 表头的三态开关：已经全选就清空，否则全选。
+/// 不写「点一下反选」——半选状态下反选的结果没人猜得出来。
+function togglePickAll() {
+  picked.value = allPicked.value ? new Set() : new Set(pickableItems.value.map(i => i.id))
+}
+
+function clearPick() { picked.value = new Set() }
+
+/// 当前选中的节点对象，按列表顺序返回（批量操作要按原顺序处理）
+const pickedNodes = computed(() =>
+  pickableItems.value.filter(i => picked.value.has(i.id)))
 const uploads = ref([])
 // 右侧竖栏是否展开（默认收起：顶部头像、底部放大镜）
 const railOpen = ref(false)
@@ -790,6 +858,7 @@ async function openTrash() {
 
 function goHome() {
   view.value = 'files'
+  clearPick()          // 换了目录，选中集合作废（否则批量删会删到看不见的东西）
   // 从回收站回文件列表时把 query 去掉，否则刷新会又跳回回收站
   if (router.currentRoute.value.query.view) {
     router.replace({ path: '/', query: {} })
@@ -802,6 +871,7 @@ function goHome() {
 
 function jumpTo(i) {
   const t = trail.value[i]
+  clearPick()
   trail.value = trail.value.slice(0, i + 1)
   currentId.value = t.id
   refresh()
@@ -809,6 +879,7 @@ function jumpTo(i) {
 
 function open(node) {
   view.value = 'files'
+  clearPick()
   currentId.value = node.id
   trail.value = [...trail.value, node]
   menuFor.value = null
@@ -817,7 +888,14 @@ function open(node) {
 
 function onItemClick(it) {
   if (menuFor.value) { menuFor.value = null; return }
-  if (view.value === 'trash') return
+  // 有选中项时，点行 = 继续勾选/取消，不再触发进目录。
+  // 否则「全选之后想取消一个」会变成「进了那个文件夹」，很恼人。
+  if (view.value !== 'trash' && picked.value.size > 0) { togglePick(it); return }
+  if (view.value === 'trash') {
+    // 回收站里点文件夹也能进去看（和双击同一个动作）
+    if (it.kind === 'dir') enterTrashDir(it)
+    return
+  }
   if (it.kind === 'dir') open(it)
 }
 
@@ -846,6 +924,11 @@ function ctxDo(fn) {
 }
 
 function enterDir(it) { open(it) }
+
+/// 进目录 / 回上级都走这里：换了一个目录，选中集合就没意义了，必须清掉。
+/// 不清的话「在 A 目录全选 → 进 B 目录」会带着一堆看不见的选中项，
+/// 批量删除时删掉的是 A 里的东西，用户根本不知道自己勾了什么。
+function clearPickOnNav() { clearPick() }
 
 /* ---------------- 回收站：进去看 + 单条恢复 ----------------
    删掉一个文件夹后，回收站只列它这一条（不列里面的东西，否则一个文件夹
@@ -1412,6 +1495,73 @@ function purge(it) {
   })
 }
 
+/* ---------------- 批量操作 ----------------
+   统一套路：确认 → 遍历 → 记失败 → 清选中 → 刷新。
+
+   为什么每个都要 try/catch 而不是 Promise.all 一口气：
+   Promise.all 有一个 reject 就整体抛错，剩下的根本不会执行，
+   用户勾了 20 个结果只成功 3 个，还不知道哪 17 个没动过。
+   逐个来，失败的记下来，最后一次性告诉用户「X 个成功，Y 个失败」。 */
+async function runBatch(list, fn) {
+  let ok = 0
+  const failed = []
+  for (const n of list) {
+    try { await fn(n); ok++ } catch (e) { failed.push(n.name) }
+  }
+  clearPick()
+  return { ok, failed }
+}
+
+function pickDownloadZip() {
+  const list = pickedNodes.value
+  if (!list.length) return
+  const name = list.length === 1 ? list[0].name : `已选 ${list.length} 项`
+  downloadZip(list, name)
+}
+
+function pickRemove() {
+  const list = pickedNodes.value
+  if (!list.length) return
+  askConfirm({
+    title: '移入回收站',
+    text: `把这 ${list.length} 项移入回收站？之后可以恢复。`,
+    okText: '移入回收站',
+    danger: true,
+    run: async () => {
+      const { ok, failed } = await runBatch(list, n => api.trash(n.id))
+      await refresh()
+      reportBatch(ok, failed, '已移入回收站')
+    },
+  })
+}
+
+function pickPurge() {
+  const list = pickedNodes.value
+  if (!list.length) return
+  askConfirm({
+    title: '彻底删除',
+    text: `这 ${list.length} 项将被永久删除，无法恢复。确定吗？`,
+    okText: '彻底删除',
+    danger: true,
+    run: async () => {
+      const { ok, failed } = await runBatch(list, n => api.purge(n.id))
+      await openTrash()
+      reportBatch(ok, failed, '已彻底删除')
+    },
+  })
+}
+
+/// 批量结果提示。全成功就报个数，有失败要说清是哪几个 ——
+/// 「部分失败」不点名等于没说，用户还得自己一个一个试。
+function reportBatch(ok, failed, okText) {
+  if (!failed.length) {
+    showToast(`${okText} ${ok} 项`)
+    return
+  }
+  const names = failed.slice(0, 3).join('、') + (failed.length > 3 ? ` 等 ${failed.length} 项` : '')
+  showToast(`${ok} 项成功，${failed.length} 项失败：${names}`, 'err')
+}
+
 function share(it) {
   shareBox.value = { node: it, password: '', hours: null, result: '' }
 }
@@ -1746,6 +1896,41 @@ onUnmounted(() => {
   font-size: 12.5px; color: var(--ink-3); position: sticky; top: 0;
   background: var(--bg); z-index: 5;
 }
+
+/* ---- 多选 ----
+   复选框列固定窄宽，表头和行必须用同一个值，否则两行对不齐。 */
+.th-pick { flex: 0 0 16px; display: flex; align-items: center; }
+.row-pick { flex: 0 0 16px; display: flex; align-items: center; justify-content: center; }
+.pick-box {
+  width: 15px; height: 15px; cursor: pointer; margin: 0;
+  accent-color: var(--brand);
+}
+/* 勾中的行给一层淡底：光看小方框，滚动时容易忘了哪些已经勾了 */
+.row.row-picked { background: #f5f8ff; }
+.row.row-picked:hover { background: #eef3ff; }
+
+.pick-bar {
+  display: flex; align-items: center; gap: 8px;
+  padding: 7px 14px; margin-bottom: 6px;
+  background: #f3f6ff; border: 1px solid #dde5ff; border-radius: 10px;
+  font-size: 13px; color: var(--ink-2);
+  /* 钉在顶部：勾了一屏文件后，执行按钮不该被滚走 */
+  position: sticky; top: 0; z-index: 6;
+}
+.pick-count b { color: var(--brand); font-size: 14px; }
+.pick-sep { width: 1px; height: 14px; background: #d5ddf5; }
+.pick-spacer { flex: 1; }
+.pick-btn {
+  height: 26px; padding: 0 10px; border-radius: 7px;
+  border: 1px solid var(--line); background: #fff;
+  color: var(--ink-2); font-size: 12.5px; cursor: pointer;
+  transition: .15s;
+}
+.pick-btn:hover { border-color: var(--brand); color: var(--brand); }
+.pick-btn.danger { color: var(--danger); border-color: #f0d4d4; }
+.pick-btn.danger:hover { background: #fff6f5; border-color: var(--danger); }
+.pickbar-enter-active, .pickbar-leave-active { transition: opacity .16s, transform .16s; }
+.pickbar-enter-from, .pickbar-leave-to { opacity: 0; transform: translateY(-4px); }
 .th { white-space: nowrap; user-select: none; }
 /* 名称表头横跨「图标 + 文件名」两列，这样文字起点和文件名左缘对齐 */
 .th-name-group { flex: 1 1 0; min-width: 144px; cursor: pointer; display: flex;
