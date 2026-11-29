@@ -2,7 +2,7 @@
   <div v-if="menu" ref="el" class="ctx-menu" :style="style" @click.stop>
     <template v-for="(it, i) in menu.items" :key="i">
       <div v-if="it === '-'" class="ctx-sep"></div>
-      <div v-else class="ctx-item" :class="{ danger: it.danger }"
+      <div v-else class="ctx-item" :class="{ danger: it.danger, off: it.off }"
            @click="pick(it)">{{ it.label }}</div>
     </template>
   </div>
@@ -50,6 +50,8 @@ watch(() => props.menu, async (m) => {
 })
 
 function pick(it) {
+  // 置灰项点了没反应，也不关菜单 —— 关掉会让人以为「点成功了但什么都没发生」。
+  if (it.off) return
   emit('close')
   // 先关再执行：动作里如果有二次确认弹窗，菜单还开着会挡住
   it.run && it.run()
@@ -80,7 +82,12 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .ctx-menu {
-  position: fixed; z-index: 900; min-width: 168px;
+  position: fixed; z-index: 900;
+  /* 宽度按内容走，不写死：两点菜单不至于宽成一根横条，长条目也不会被截断。
+     160px 是「一行 4 字中文（56px）+ 左右内缩 24 + 菜单内边距 10」的舒适下限。
+     两项菜单落成 160×84 ≈ 1.9:1，比 2.1:1 更接近方正的观感，
+     又没窄到让「全部复制」贴边 —— 严格 1.618 需要 136px，中文四字会挤。 */
+  width: max-content; min-width: 160px; max-width: min(300px, calc(100vw - 24px));
   background: #fff; border: 1px solid var(--line); border-radius: 10px;
   box-shadow: 0 12px 32px rgba(20, 26, 48, .16), 0 2px 6px rgba(20, 26, 48, .06);
   padding: 5px; font-size: 14px; user-select: none;
@@ -91,11 +98,15 @@ onBeforeUnmount(() => {
   to   { opacity: 1; transform: none; }
 }
 .ctx-item {
-  padding: 7px 11px; border-radius: 7px; cursor: pointer;
+  padding: 8px 12px; border-radius: 7px; cursor: pointer;
   display: flex; align-items: center; gap: 6px;
 }
 .ctx-item:hover { background: #f2f4fb; }
 .ctx-item.danger { color: var(--danger); }
 .ctx-item.danger:hover { background: #fff5f4; }
+/* 置灰项：看得见但不能点。用在「空列表时的全部复制」这种地方 —— 
+   藏起来会让菜单条数忽多忽少，留着置灰位置稳定。 */
+.ctx-item.off { opacity: .38; cursor: default; }
+.ctx-item.off:hover { background: transparent; }
 .ctx-sep { height: 1px; background: var(--line); margin: 4px 2px; }
 </style>

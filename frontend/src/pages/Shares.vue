@@ -71,7 +71,8 @@ function rowItems(s) {
 function blankItems() {
   return [
     { label: '刷新', run: load },
-    { label: '全部复制', run: copyAll },
+    // 列表空的时候置灰：点上去什么都没发生，比没有这个条目更让人困惑
+    { label: '全部复制', run: copyAll, off: !list.value.length },
   ]
 }
 

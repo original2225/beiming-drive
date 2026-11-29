@@ -256,10 +256,12 @@
           <div class="ctx-item" @click="ctxDo(openMove)">移动到…</div>
           <div class="ctx-item" @click="ctxDo(togglePublic)">{{ ctxMenu.node.isPublic ? '取消公开' : '设为公开' }}</div>
           <div class="ctx-sep"></div>
-          <div class="ctx-item" @click="downloadZip([ctxMenu.node], ctxMenu.node.name)">
-            {{ ctxMenu.node.kind === 'dir' ? '打包下载' : '下载' }}
-          </div>
-          <div class="ctx-sep"></div>
+          <!-- 打包下载只对目录给：单文件上方已经有「下载」，再来一条同名的
+               等于同一件事问两遍（zip 包单个文件也没意义）。 -->
+          <template v-if="ctxMenu.node.kind === 'dir'">
+            <div class="ctx-item" @click="downloadZip([ctxMenu.node], ctxMenu.node.name)">打包下载</div>
+            <div class="ctx-sep"></div>
+          </template>
           <div class="ctx-item danger" @click="ctxDo(remove)">移入回收站</div>
         </template>
       </template>
@@ -2025,7 +2027,11 @@ onUnmounted(() => {
 
 /* ---------- 右键菜单 ---------- */
 .ctx-menu {
-  position: fixed; z-index: 900; min-width: 168px;
+  position: fixed; z-index: 900;
+  /* 与 components/CtxMenu.vue 保持同一套尺寸。
+     首页这条不受 `.page:not(.home-page) > *` 影响（Home 是 home-page），
+     但四页之外要是有人再抽一份样式，数值必须一致，否则站内出现两种菜单。 */
+  width: max-content; min-width: 160px; max-width: min(300px, calc(100vw - 24px));
   background: #fff; border: 1px solid var(--line); border-radius: 10px;
   box-shadow: 0 12px 32px rgba(20, 26, 48, .16), 0 2px 6px rgba(20, 26, 48, .06);
   padding: 5px; font-size: 14px; user-select: none;
@@ -2036,7 +2042,7 @@ onUnmounted(() => {
   to   { opacity: 1; transform: none; }
 }
 .ctx-item {
-  padding: 7px 11px; border-radius: 7px; cursor: pointer;
+  padding: 8px 12px; border-radius: 7px; cursor: pointer;
   display: flex; align-items: center; gap: 6px;
 }
 .ctx-item:hover { background: #f2f4fb; }
