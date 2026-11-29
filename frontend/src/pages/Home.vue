@@ -141,6 +141,7 @@
                 <div v-if="menuFor === it.id" class="menu" @click.stop>
                   <div v-if="it.kind === 'file' && canPreview(it)" class="menu-item"
                        @click="preview(it)">在线预览</div>
+                  <div v-if="it.kind === 'file'" class="menu-item" @click="openVersions(it)">历史版本…</div>
                   <div class="menu-item" @click="doRename(it)">重命名</div>
                   <div class="menu-item" @click="openMove(it)">移动到…</div>
                   <div class="menu-item" @click="downloadZip([it], it.name)">{{ it.kind === 'dir' ? '打包下载' : '下载' }}</div>
@@ -271,6 +272,38 @@
         <div class="modal-foot">
           <button class="btn" @click="shareBox = null">关闭</button>
           <button v-if="!shareBox.result" class="btn btn-primary" @click="doShare">创建分享</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 历史版本 -->
+    <div v-if="verBox" class="mask" @click.self="verBox = null">
+      <div class="modal ver-modal">
+        <h3>历史版本「{{ verBox.node.name }}」</h3>
+        <p class="muted ver-tip">
+          在同一个位置再传一次同名文件，旧内容会留在这里。回退时当前内容也会自动存一份，所以回退本身也能反悔。
+        </p>
+        <div v-if="verBox.loading" class="ver-empty">读取中…</div>
+        <div v-else-if="!verBox.items.length" class="ver-empty">
+          还没有历史版本
+          <div class="muted ver-empty-sub">上传一版同名文件后，旧内容就会出现在这里。</div>
+        </div>
+        <div v-else class="ver-list">
+          <div v-for="v in verBox.items" :key="v.id" class="ver-item" :class="{ cur: v.current }">
+            <div class="ver-row1">
+              <span class="ver-when">{{ fmtDate(v.savedAt) }}</span>
+              <span v-if="v.current" class="ver-cur">当前内容</span>
+            </div>
+            <div class="ver-meta">
+              {{ sizeText(v.size) }}<template v-if="v.savedByName"> · {{ v.savedByName }}</template>
+              <template v-if="v.note"> · {{ v.note }}</template>
+            </div>
+            <button class="btn btn-sm" :disabled="v.current || verBox.busy"
+                    @click="doRestore(v)">{{ v.current ? '已是这一版' : '恢复到这一版' }}</button>
+          </div>
+        </div>
+        <div class="modal-foot">
+          <button class="btn" @click="verBox = null">关闭</button>
         </div>
       </div>
     </div>
@@ -572,6 +605,7 @@ const newMenu = ref(false)
 const folderInput = ref(null)
 const railSearch = ref(null)
 const shareBox = ref(null)
+const verBox = ref(null)
 const moveBox = ref(null)
 const previewBox = ref(null)
 const menuFor = ref(null)
@@ -1299,6 +1333,39 @@ async function doShare() {
 }
 function copy(txt) { navigator.clipboard.writeText(txt).then(() => showToast('已复制')) }
 
+/* ---------------- 历史版本 ----------------
+   列表页面上看不到「这个文件有没有历史」，每次都拉一遍太浪费请求。
+   所以做成打开弹窗时才拉：历史版本不是高频动作，多一次请求没人在意。 */
+async function openVersions(it) {
+  menuFor.value = null
+  verBox.value = { node: it, items: [], loading: true, busy: false }
+  try {
+    const r = await api.listVersions(it.id)
+    verBox.value.items = r.items || []
+  } catch (e) {
+    showToast(e.message || '读取历史版本失败', 'err')
+    verBox.value.items = []
+  } finally {
+    if (verBox.value) verBox.value.loading = false
+  }
+}
+
+async function doRestore(v) {
+  const b = verBox.value
+  if (!b || b.busy) return
+  b.busy = true
+  try {
+    await api.restoreVersion(b.node.id, v.id)
+    showToast('已恢复到这一版')
+    // 回退本身会新增一条「回退前自动存档」，所以要重拉；列表里的 size/时间也变了
+    await openVersions(b.node)
+    await refresh()
+  } catch (e) {
+    showToast(e.message || '恢复失败', 'err')
+    b.busy = false
+  }
+}
+
 async function logout() {
   try { await api.logout() } catch (e) {}
   setToken('')
@@ -1311,7 +1378,7 @@ function closeMenu(e) {
   if (newMenu.value && (!e.target.closest || !e.target.closest('.new-wrap'))) newMenu.value = false
 }
 
-/** Esc 逐层关闭：右键菜单 → ⋯ 菜单 → 预览 → 移动框 */
+/** Esc 逐层关闭：右键菜单 → ⋯ 菜单 → 预览 → 移动框 → 历史版本 */
 function onKey(e) {
   if (e.key !== 'Escape') return
   if (promptBox.value) { closePrompt(); return }
@@ -1319,6 +1386,7 @@ function onKey(e) {
   if (ctxMenu.value) { ctxMenu.value = null; return }
   if (menuFor.value) { menuFor.value = null; return }
   if (previewBox.value) { previewBox.value = null; return }
+  if (verBox.value) { verBox.value = null; return }
   if (moveBox.value) { moveBox.value = null }
 }
 
@@ -1813,6 +1881,31 @@ onUnmounted(() => {
 .modal label { display: block; margin-bottom: 13px; }
 .modal label span { display: block; font-size: 13px; color: var(--ink-2); margin-bottom: 6px; }
 .modal-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+
+/* ---- 历史版本 ---- */
+.ver-modal { width: 470px; max-width: calc(100vw - 40px); }
+.ver-tip { margin: -8px 0 14px; font-size: 12px; line-height: 1.6; }
+.ver-empty { padding: 22px 0; text-align: center; font-size: 13px; color: var(--ink-2); }
+.ver-empty-sub { margin-top: 6px; font-size: 12px; }
+/* 历史可能很多，给个上限自己滚，别把弹窗撑到屏幕外 */
+.ver-list { max-height: 330px; overflow-y: auto; margin: 0 -4px; padding: 0 4px; }
+.ver-item {
+  display: grid; grid-template-columns: 1fr auto; grid-template-areas: 'r1 btn' 'meta btn';
+  align-items: center; gap: 2px 12px;
+  padding: 10px 12px; margin-bottom: 6px;
+  border: 1px solid var(--line); border-radius: 10px; background: #fff;
+}
+.ver-item.cur { background: #f6f8ff; border-color: #ccd6ff; }
+.ver-row1 { grid-area: r1; display: flex; align-items: center; gap: 7px; }
+.ver-when { font-size: 12.5px; color: var(--ink); font-weight: 600; }
+/* 「当前内容」用徽章而不是整行变色：变色能看出「这行特殊」，
+   但看不出特殊在哪，加个字才说得清 */
+.ver-cur {
+  font-size: 10.5px; line-height: 1; padding: 3px 6px; border-radius: 5px;
+  background: #e8edff; color: #4a5fbf; font-weight: 600;
+}
+.ver-meta { grid-area: meta; font-size: 11.5px; color: var(--ink-3); }
+.ver-item .btn { grid-area: btn; }
 .modal-sm { width: 340px; }
 .modal-sm h3 { margin-bottom: 10px; }
 .tip-line { font-size: 14px; color: var(--ink-2); margin: 0 0 12px; line-height: 1.6; }

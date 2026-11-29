@@ -121,6 +121,11 @@ export const api = {
   saveShare: (id, password, targetParentId) =>
     request(`/shares/${id}/save`, { method: 'POST', body: { password, targetParentId } }),
 
+  // --- 历史版本 ---
+  listVersions: (nodeId) => request(`/files/${nodeId}/versions`),
+  restoreVersion: (nodeId, versionId) =>
+    request(`/files/${nodeId}/versions/${versionId}/restore`, { method: 'POST' }),
+
   /** 打包下载：返回原始 Response，调用方拿 blob() 再触发保存 */
   zipFiles: (ids, name) =>
     request('/files/zip', { method: 'POST', body: { ids, name }, raw: true }),
