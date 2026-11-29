@@ -126,7 +126,8 @@
           <span class="muted">共 {{ data.bigFiles.length }} 项 · 点击打开所在目录</span>
         </div>
         <button v-for="f in data.bigFiles" :key="f.id" type="button"
-                class="big-row" @click="openFile(f)">
+                class="big-row" @click="openFile(f)"
+                @contextmenu.prevent.stop="ctx = { items: bigItems(f), x: $event.clientX, y: $event.clientY }">
           <i class="dot" :class="'c-' + f.bucket"></i>
           <span class="big-name" :title="f.path">{{ f.name }}</span>
           <span class="big-size">{{ size(f.size) }}</span>
@@ -135,6 +136,8 @@
     </template>
 
     <div v-else class="empty">读取失败，刷新试试</div>
+
+    <CtxMenu :menu="ctx" @close="ctx = null" />
   </div>
 </template>
 
@@ -142,10 +145,22 @@
 import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { api } from '../api.js'
+import CtxMenu from '../components/CtxMenu.vue'
 
 const router = useRouter()
 const data = ref(null)
 const loading = ref(true)
+const ctx = ref(null)
+
+/* ---- 右键菜单 ----
+   大文件行的条目跟着 f 有什么用：能打开就给「打开所在目录」，
+   能预览就给「在线预览」。这条列表本身只是统计视图，
+   不提供删除/改名（那是文件列表页的职责），右键也不越界。 */
+function bigItems(f) {
+  return [
+    { label: '打开所在目录', run: () => openFile(f) },
+  ]
+}
 
 function size(bytes) {
   const b = Number(bytes) || 0

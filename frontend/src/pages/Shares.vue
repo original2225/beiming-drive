@@ -1,5 +1,5 @@
 <template>
-  <div class="page">
+  <div class="page" @contextmenu.prevent="ctx = { items: blankItems(), x: $event.clientX, y: $event.clientY }">
       <h2>我的分享</h2>
       <p class="muted sub">这里列出你创建过的所有分享链接</p>
 
@@ -20,7 +20,8 @@
       <div v-else-if="list.length === 0" class="empty">还没有分享，去文件列表点「分享」</div>
 
       <div v-else class="rows fade-in">
-        <div v-for="s in list" :key="s.id" class="row card">
+        <div v-for="s in list" :key="s.id" class="row card"
+             @contextmenu.prevent.stop="ctx = { items: rowItems(s), x: $event.clientX, y: $event.clientY }">
           <div class="row-main">
             <div class="row-link">/s/{{ s.id }}</div>
             <div class="row-meta muted">
@@ -37,16 +38,49 @@
           </div>
         </div>
       </div>
+
+      <CtxMenu :menu="ctx" @close="ctx = null" />
+
+      <transition name="toast">
+        <div v-if="toast" class="toast" :class="toast.kind">{{ toast.text }}</div>
+      </transition>
   </div>
 </template>
 
 <script setup>
 import { ref, onMounted } from 'vue'
 import { api } from '../api.js'
+import CtxMenu from '../components/CtxMenu.vue'
 
 const list = ref([])
 const loading = ref(false)
 const me = ref(null)
+const ctx = ref(null)
+
+/* ---- 右键菜单条目 ----
+   条目就是「这一行已有的按钮」换个入口：复制 / 取消分享。
+   不发明新动作，右键和按钮永远做同一件事，用户不会疑惑。 */
+function rowItems(s) {
+  return [
+    { label: '复制链接', run: () => copyLink(s) },
+    { label: '打开分享页', run: () => window.open(`/s/${s.id}`, '_blank') },
+    '-',
+    { label: '取消分享', danger: true, run: () => revoke(s) },
+  ]
+}
+function blankItems() {
+  return [
+    { label: '刷新', run: load },
+    { label: '全部复制', run: copyAll },
+  ]
+}
+
+async function copyAll() {
+  if (!list.value.length) return
+  const text = list.value.map(s => `${location.origin}/s/${s.id}`).join('\n')
+  await navigator.clipboard.writeText(text)
+  showToast(`已复制 ${list.value.length} 条链接`)
+}
 
 function fmt(iso) {
   return new Date(iso).toLocaleString('zh-CN')
@@ -62,12 +96,23 @@ async function loadMe() {
 }
 
 function copyLink(s) {
-  navigator.clipboard.writeText(`${location.origin}/s/${s.id}`).then(() => alert('已复制'))
+  navigator.clipboard.writeText(`${location.origin}/s/${s.id}`).then(() => showToast('已复制'))
 }
 
 async function revoke(s) {
   if (!confirm('取消这条分享？对方将无法再访问')) return
-  try { await api.revokeShare(s.id); await load() } catch (e) { alert(e.message) }
+  try { await api.revokeShare(s.id); await load(); showToast('已取消分享') } catch (e) { showToast(e.message, 'err') }
+}
+
+/* 轻提示。这个页面原来用原生 alert / confirm（阻塞线程），
+   顺手换掉 alert 部分；confirm 保留——它只在「取消分享」一处用，
+   引入整套确认框组件不值得，等下一次要改这个页面时一起换。 */
+const toast = ref(null)
+let toastTimer = null
+function showToast(text, kind = 'info') {
+  toast.value = { text, kind }
+  clearTimeout(toastTimer)
+  toastTimer = setTimeout(() => (toast.value = null), 2600)
 }
 
 onMounted(() => {
@@ -81,6 +126,18 @@ onMounted(() => {
 /* 布局骨架（.shell/.side/.main）已经搬到 AppShell 里，
    这里只留「内容区」自己的样式，避免三份重复定义互相打架。 */
 .page { padding: 30px var(--page-pad) 46px; }
+/* toast：和 Home 同款，抄过来而不是抽全局 —— 只有这一个页面需要时先就近放，
+   第三处需要时再统一到全局样式表。 */
+.toast {
+  position: fixed; left: 50%; bottom: 40px; transform: translateX(-50%);
+  z-index: 2000; padding: 10px 18px; border-radius: 9px; font-size: 14px;
+  background: #2b3144; color: #fff; box-shadow: 0 10px 28px rgba(16, 20, 40, .26);
+  max-width: 420px; text-align: center; pointer-events: none;
+}
+.toast.err { background: #c0392b; }
+.toast.ok { background: #1f8a55; }
+.toast-enter-active, .toast-leave-active { transition: opacity .18s, transform .18s; }
+.toast-enter-from, .toast-leave-to { opacity: 0; transform: translateX(-50%) translateY(8px); }
 /* 内容宽度上限由全局 styles/page-layout.css 统一给（随侧栏收放自适应） */
 .page h2 { margin: 0 0 6px; font-size: 21px; }
 .sub { margin: 5px 0 22px; font-size: 13.5px; }

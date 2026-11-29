@@ -1,5 +1,5 @@
 <template>
-  <div class="page">
+  <div class="page" @contextmenu.prevent="ctx = { items: blankItems(), x: $event.clientX, y: $event.clientY }">
       <div class="head">
         <div>
           <h2>专属下载器</h2>
@@ -54,7 +54,8 @@
       </div>
 
       <div v-else class="jobs fade-in">
-        <div v-for="j in jobs" :key="j.id" class="job card">
+        <div v-for="j in jobs" :key="j.id" class="job card"
+             @contextmenu.prevent.stop="ctx = { items: jobItems(j), x: $event.clientX, y: $event.clientY }">
           <div class="job-main">
             <div class="job-name">{{ j.filename }}</div>
             <div class="job-meta muted">
@@ -77,6 +78,8 @@
           </div>
         </div>
       </div>
+
+      <CtxMenu :menu="ctx" @close="ctx = null" />
   </div>
 </template>
 
@@ -84,6 +87,7 @@
 import { ref, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { api } from '../api.js'
+import CtxMenu from '../components/CtxMenu.vue'
 
 const router = useRouter()
 const me = ref(null)
@@ -92,6 +96,28 @@ const workers = ref(8)
 const busy = ref(false)
 const err = ref('')
 const jobs = ref([])
+const ctx = ref(null)
+
+/* ---- 右键菜单 ----
+   条目跟任务状态走：进行中的任务给「取消」，结束的给「删除」，
+   成功的给「查看文件」和「复制直链」。跟行内按钮完全一致，不发明新动作。 */
+function jobItems(j) {
+  const items = []
+  if (j.fileNodeId) items.push({ label: '查看文件', run: () => openFile(j) })
+  if (j.url) items.push({ label: '复制下载直链', run: () => navigator.clipboard.writeText(j.url).then(() => alert('已复制')) })
+  if (j.status === 'RUNNING' || j.status === 'PENDING') {
+    items.push('-', { label: '取消任务', danger: true, run: () => cancel(j) })
+  }
+  if (['DONE','FAILED','CANCELED'].includes(j.status)) {
+    items.push('-', { label: '删除记录', danger: true, run: () => remove(j) })
+  }
+  return items.length ? items : [{ label: '刷新', run: load }]
+}
+
+function blankItems() {
+  return [{ label: '刷新', run: load }]
+}
+
 /// 首屏是否还在取数据：只在"第一次且列表为空"时用骨架屏，
 /// 后续轮询刷新不能把已有列表打回骨架（否则每 3 秒闪一次）
 const loading = ref(true)

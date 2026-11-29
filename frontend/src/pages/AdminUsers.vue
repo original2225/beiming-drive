@@ -1,5 +1,6 @@
 <template>
-  <div class="page admin-page">
+  <div class="page admin-page"
+       @contextmenu.prevent="ctx = { items: blankItems(), x: $event.clientX, y: $event.clientY }">
     <header class="ad-head">
       <div>
         <h1>用户管理</h1>
@@ -25,7 +26,8 @@
         <div class="th">
           <span>账号</span><span>角色</span><span>状态</span><span>已用 / 配额</span><span>操作</span>
         </div>
-        <div v-for="u in users" :key="u.id" class="tr" :class="{ self: u.id === myId }">
+        <div v-for="u in users" :key="u.id" class="tr" :class="{ self: u.id === myId }"
+             @contextmenu.prevent.stop="ctx = { items: userItems(u), x: $event.clientX, y: $event.clientY }">
           <div class="col-user">
             <div class="u-name">{{ u.nickname }}</div>
             <div class="u-mail">{{ u.email }}</div>
@@ -164,15 +166,47 @@
         </div>
       </div>
     </transition>
+
+    <CtxMenu :menu="ctx" @close="ctx = null" />
   </div>
 </template>
 
 <script setup>
 import { ref, computed, onMounted } from 'vue'
 import { api } from '../api.js'
+import CtxMenu from '../components/CtxMenu.vue'
 
 const users = ref([])
 const kw = ref('')
+const ctx = ref(null)
+
+/* ---- 右键菜单 ----
+   用户行的条目跟 canTune 走：没权的用户右键出来就只有「重新加载」，
+   和行内按钮的可见性完全一致 —— 右键不能变成绕过权限的后门。 */
+function userItems(u) {
+  const items = []
+  if (canTune(u)) {
+    items.push(
+      { label: '调整配额', run: () => editQuota(u) },
+      { label: u.downloadKbps ? `调整限速（当前 ${fmtKbps(u.downloadKbps)}）` : '设置下载限速',
+        run: () => editLimit(u) },
+      '-',
+      { label: u.status === 'ACTIVE' ? '封禁账号' : '解封账号', danger: u.status === 'ACTIVE',
+        run: () => toggleStatus(u) },
+    )
+  }
+  items.push('-')
+  items.push({ label: '重新加载列表', run: load })
+  return items
+}
+
+function blankItems() {
+  return [
+    { label: '搜索', run: load },
+    { label: '重新加载', run: load },
+  ]
+}
+
 const me = ref(null)
 const allowed = ref(true)
 
