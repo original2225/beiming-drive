@@ -40,13 +40,17 @@ public class FileService {
     private final JdbcTemplate jdbc;
     private final BlobStore blobs;
     private final NodePermissionService perms;
+    /** 历史版本。单向依赖：FileService 用它存档，它不反过来依赖 FileService。 */
+    private final VersionService versions;
     /** 搜索索引同步。用 setter 注入，因为 FsSearchSync 依赖 FileService.Node 的构造，直接构造注入会成环。 */
     private FsSearchSync searchSync;
 
-    public FileService(JdbcTemplate jdbc, BlobStore blobs, NodePermissionService perms) {
+    public FileService(JdbcTemplate jdbc, BlobStore blobs, NodePermissionService perms,
+                       VersionService versions) {
         this.jdbc = jdbc;
         this.blobs = blobs;
         this.perms = perms;
+        this.versions = versions;
     }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -340,6 +344,11 @@ public class FileService {
         if (!existing.isEmpty()) {
             Node old = existing.get(0);
             if (old.isDir()) throw new DriveException(ErrorCode.CONFLICT, "同名目录已存在");
+            // 内容真的变了才记历史。sha 一样说明用户重传了一份一模一样的文件，
+            // 那不是「新版本」，记下来只会让时间线里塞满重复项。
+            if (old.sha256() != null && !old.sha256().equals(sha256)) {
+                versions.archive(old.id(), old.sha256(), old.size(), old.mime(), ownerId, null);
+            }
             long delta = size - old.size();
             adjustQuota(ownerId, delta);
             jdbc.update("update drv_node set sha256=?, size=?, mime=?, status='READY', " +
@@ -369,6 +378,44 @@ public class FileService {
         Node created = byId(ownerId, java.util.Objects.requireNonNull(kh.getKey()).longValue());
         indexPut(created);
         return created;
+    }
+
+    /**
+     * 回退到某个历史版本。
+     *
+     * <p>「当前内容先入档」是这里最关键的一步 —— 没有它，回退就是单向的：
+     * 用户选错了版本、或者回退之后才发现新版本才是对的，就再也找不回来。
+     * 存一份当前内容，回退本身也就成了一个可撤销的版本。
+     */
+    @Transactional
+    public Node restoreVersion(long userId, long nodeId, long versionId) {
+        Node n = byId(userId, nodeId);        // 没权限一律 404，不泄露存在性
+        if (n.isDir()) throw new DriveException(ErrorCode.BAD_REQUEST, "目录没有版本历史");
+        if (!"READY".equals(n.status())) {
+            throw new DriveException(ErrorCode.STATE_CONFLICT, "先把它从回收站恢复，再回退版本");
+        }
+        // 回退 = 改写文件内容，按「上传权」判。上传者对自己上传的节点本来就有全权。
+        perms.require(userId, n.id(), NodePermissionService.Right.UPLOAD, isAdmin(userId));
+
+        VersionService.VersionView v = versions.find(n.id(), versionId);
+        if (v == null) throw new DriveException(ErrorCode.NOT_FOUND, "这个历史版本不存在");
+        if (blobs.sizeOf(v.sha256()) <= 0) {
+            // 实体真的没了。理论上有 GC 引用集兜着不该发生，真发生了要说清楚，
+            // 而不是让用户下载到一个 0 字节的壳。
+            throw new DriveException(ErrorCode.STATE_CONFLICT, "这个版本的实体已丢失，无法恢复");
+        }
+
+        if (n.sha256() != null && !n.sha256().equals(v.sha256())) {
+            versions.archive(n.id(), n.sha256(), n.size(), n.mime(), userId, "回退前自动存档");
+        }
+        adjustQuota(n.ownerId(), v.size() - n.size());
+        jdbc.update("update drv_node set sha256=?, size=?, mime=?, updated_at=now(), " +
+                        "thumb_state=null where id=?",
+                v.sha256(), v.size(), v.mime(), n.id());
+        // thumb_state 置 null：内容换了，旧缩略图对不上。ThumbBootstrap 会捡起来重做。
+        Node updated = byId(userId, n.id());
+        indexPut(updated);
+        return updated;
     }
 
     private void adjustQuota(long ownerId, long delta) {
@@ -546,6 +593,15 @@ public class FileService {
                 "select sha256 from drv_node where kind='file' and sha256 is not null " +
                         "and (id=? or path like ?)",
                 String.class, id, n.path() + "/%");
+        // 历史版本的 sha 也要收：drv_version 是 on delete cascade，
+        // 节点一删这些行就没了，之后再查不出该释放哪些实体。
+        // 不收的话只能等全盘 GC 兜底 —— 不是错，但「彻底删除」当场看不到空间回来。
+        for (String s : jdbc.queryForList(
+                "select distinct v.sha256 from drv_version v join drv_node d on d.id=v.node_id " +
+                        "where d.id=? or d.path like ?",
+                String.class, id, n.path() + "/%")) {
+            if (s != null && !shas.contains(s)) shas.add(s);
+        }
 
         // 先摘索引再删数据：索引里留着已不存在的条目，搜到了点进去会 404
         indexRemove(id);

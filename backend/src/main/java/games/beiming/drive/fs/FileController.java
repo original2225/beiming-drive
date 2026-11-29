@@ -26,12 +26,14 @@ public class FileController {
     private final ZipService zips;
     private final games.beiming.drive.storage.ThumbService thumbs;
     private final games.beiming.drive.storage.BandwidthService bandwidth;
+    private final VersionService versions;
     private final int trashRetentionDays;
 
     public FileController(FileService files, FsPurgeService purge, BlobStore blobs,
                           CurrentUser currentUser, ZipService zips,
                           games.beiming.drive.storage.ThumbService thumbs,
                           games.beiming.drive.storage.BandwidthService bandwidth,
+                          VersionService versions,
                           @org.springframework.beans.factory.annotation.Value("${drive.trash.retention-days:30}") int trashRetentionDays) {
         this.files = files;
         this.purge = purge;
@@ -40,6 +42,7 @@ public class FileController {
         this.zips = zips;
         this.thumbs = thumbs;
         this.bandwidth = bandwidth;
+        this.versions = versions;
         this.trashRetentionDays = trashRetentionDays;
     }
 
@@ -186,6 +189,36 @@ public class FileController {
     @GetMapping("/trash")
     public ApiResponse<List<FileService.Node>> trash() {
         return ApiResponse.ok(files.trashList(currentUser.require().userId()));
+    }
+
+    /* ---------- 历史版本 ---------- */
+
+    /**
+     * 列某个文件的历史版本。新的在前。
+     *
+     * <p>用 {@code files.byId} 过一次：没权限就 404，和其他文件接口口径一致 ——
+     * 不能让「历史版本」变成绕过权限偷看文件内容的旁路。
+     */
+    @GetMapping("/{id}/versions")
+    public ApiResponse<Map<String, Object>> versions(@PathVariable long id) {
+        long uid = currentUser.require().userId();
+        FileService.Node n = files.byId(uid, id);
+        if (n.isDir()) {
+            throw new games.beiming.drive.common.DriveException(
+                    games.beiming.drive.common.ErrorCode.BAD_REQUEST, "目录没有版本历史");
+        }
+        return ApiResponse.ok(Map.of(
+                "items", versions.list(id, n.sha256()),
+                "current", Map.of("sha256", n.sha256() == null ? "" : n.sha256(),
+                        "size", n.size())
+        ));
+    }
+
+    /** 回退到指定版本。当前内容会先自动存档，所以这一步本身可撤销。 */
+    @PostMapping("/{id}/versions/{versionId}/restore")
+    public ApiResponse<FileService.Node> restoreVersion(@PathVariable long id,
+                                                        @PathVariable long versionId) {
+        return ApiResponse.ok(files.restoreVersion(currentUser.require().userId(), id, versionId));
     }
 
     public record ZipReq(java.util.List<Long> ids, String name) {

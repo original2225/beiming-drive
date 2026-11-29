@@ -64,6 +64,45 @@ public class GlobalExceptionHandler {
                 .body(ApiResponse.fail(ErrorCode.CONFLICT.code(), msg));
     }
 
+    /**
+     * 路由不存在 / 方法不对。
+     *
+     * <p>这两个不接的话会落到下面的兜底 handler，返回 500 ——
+     * 排错时「路径写错」和「服务端代码炸了」长得一模一样，
+     * 会往完全错的方向查（实测浪费了好几轮：ACL 端点其实是
+     * {@code /admin/nodes/{id}/acl}，写成了 {@code /files/{id}/acl}）。
+     * 404/405 一眼就能区分开。
+     */
+    @ExceptionHandler(org.springframework.web.servlet.resource.NoResourceFoundException.class)
+    public ResponseEntity<ApiResponse<Void>> handleNoRoute(
+            org.springframework.web.servlet.resource.NoResourceFoundException e) {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                .body(ApiResponse.fail(ErrorCode.NOT_FOUND.code(), "接口不存在：" + e.getResourcePath()));
+    }
+
+    @ExceptionHandler(org.springframework.web.HttpRequestMethodNotSupportedException.class)
+    public ResponseEntity<ApiResponse<Void>> handleMethod(
+            org.springframework.web.HttpRequestMethodNotSupportedException e) {
+        return ResponseEntity.status(HttpStatus.METHOD_NOT_ALLOWED)
+                .body(ApiResponse.fail(ErrorCode.BAD_REQUEST.code(),
+                        "这个地址不支持 " + e.getMethod() + " 方法"));
+    }
+
+    /**
+     * 路径参数类型不对。
+     *
+     * <p>典型场景：{@code GET /files/mkdir} 被 {@code GET /files/{id}} 接住，
+     * 然后 {@code "mkdir"} 转 Long 失败。不接的话就是 500，
+     * 看起来像服务端炸了，其实是「这个地址不该这么请求」——该是 400。
+     */
+    @ExceptionHandler(org.springframework.web.method.annotation.MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<ApiResponse<Void>> handleTypeMismatch(
+            org.springframework.web.method.annotation.MethodArgumentTypeMismatchException e) {
+        return ResponseEntity.badRequest()
+                .body(ApiResponse.fail(ErrorCode.BAD_REQUEST.code(),
+                        "参数 " + e.getName() + " 格式不对"));
+    }
+
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiResponse<Void>> handleAny(Exception e) {
         log.error("unhandled error", e);

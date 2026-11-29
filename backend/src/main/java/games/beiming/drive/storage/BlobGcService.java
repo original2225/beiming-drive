@@ -66,10 +66,14 @@ public class BlobGcService {
     }
 
     /**
-     * 引用集：**所有**文件节点（含回收站里的）+ 当前头像。
+     * 引用集：**所有**文件节点（含回收站里的）+ 当前头像 + **未清掉的版本**。
      *
      * <p>回收站里的节点必须算引用 —— 它还没被彻底删除，用户随时可以恢复，
      * 这时候把实体删了，恢复出来就是个空壳。
+     *
+     * <p><b>版本表必须算进来</b>：一条 {@code drv_version} 行就是一份对 blob 的引用。
+     * 漏了它的表现极其隐蔽 —— 不报错、不告警，GC 照常跑完，
+     * 过几天用户点开「历史版本」全是 404，而磁盘确实「干净」。
      */
     private Set<String> referencedShas() {
         Set<String> set = new HashSet<>();
@@ -79,6 +83,10 @@ public class BlobGcService {
         }
         for (String s : jdbc.queryForList(
                 "select avatar_sha from drv_user where avatar_sha is not null", String.class)) {
+            set.add(s);
+        }
+        for (String s : jdbc.queryForList(
+                "select distinct sha256 from drv_version", String.class)) {
             set.add(s);
         }
         return set;
@@ -171,9 +179,10 @@ public class BlobGcService {
             if (sha == null || !SHA_NAME.matcher(sha).matches()) continue;
             Integer still = jdbc.queryForObject(
                     "select (select count(*) from drv_node where sha256=?)" +
-                            " + (select count(*) from drv_user where avatar_sha=?)",
-                    Integer.class, sha, sha);
-            if (still != null && still > 0) continue;      // 还有人在用，留着
+                            " + (select count(*) from drv_user where avatar_sha=?)" +
+                            " + (select count(*) from drv_version where sha256=?)",
+                    Integer.class, sha, sha, sha);
+            if (still != null && still > 0) continue;      // 还有人在用（含历史版本），留着
 
             Path p = blobs.pathOf(sha);
             if (!Files.isRegularFile(p)) continue;
