@@ -53,6 +53,19 @@ drive:
     workers-max: 32
     work-dir: ${DRIVE_WORK_DIR:/data/remote}
     chunk-size: 8388608
+    # 全局同时跑几个任务。文件级并发（workers，4~32 路分片）是任务内部的，
+    # 和这个是两层：上限 2 表示最多 2 个任务并行，每个任务内部再开它的分片数。
+    # 2 是按「家用带宽 + 单机磁盘」定的初值，攒几个任务一起下时不会互相抢死。
+    max-concurrent: ${DRIVE_REMOTE_MAX_CONCURRENT:2}
+    # 调度器总开关。关掉后建任务仍能入队，但不会自己开跑（调试用）。
+    scheduler-enabled: ${DRIVE_REMOTE_SCHEDULER:true}
+    poll-millis: 2000
+    # 失败重试：总共 3 次（含第一次），退避 10s → 20s，封顶 5 分钟
+    max-attempts: 3
+    retry-base-seconds: 10
+    retry-cap-seconds: 300
+    # RUNNING 超过这么久没动静就判僵尸。要比单任务最长超时（2 小时）长。
+    stale-minutes: 180
   search:
     # Lucene 索引目录。放在卷上才能重启后保留；丢了会在启动时自动全量重建。
     index-dir: ${DRIVE_SEARCH_INDEX:/data/search-index}

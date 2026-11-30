@@ -30,7 +30,17 @@
 
       <div class="list-head">
         <h3>任务列表</h3>
-        <button class="btn btn-sm" @click="load">刷新</button>
+        <div class="head-right">
+          <!-- 队列概览：任务会排队，但用户得看得见「为什么在等」。
+               只显示数字不加解释，看到 PENDING 的人会以为是卡住了。 -->
+          <span v-if="queue" class="queue-chip muted"
+                :title="`同时最多跑 ${queue.maxConcurrent} 个任务，其余排队`">
+            <span v-if="queue.running">跑 {{ queue.running }}/{{ queue.maxConcurrent }}</span>
+            <span v-if="queue.pending"> · 排队 {{ queue.pending }}</span>
+            <span v-if="!queue.running && !queue.pending">无进行中任务</span>
+          </span>
+          <button class="btn btn-sm" @click="load">刷新</button>
+        </div>
       </div>
 
       <!-- 骨架屏：首屏数据没回来前先出形状，避免"空一下 → 整块蹦出来" -->
@@ -96,6 +106,7 @@ const workers = ref(8)
 const busy = ref(false)
 const err = ref('')
 const jobs = ref([])
+const queue = ref(null)
 const ctx = ref(null)
 
 /* ---- 右键菜单 ----
@@ -145,6 +156,8 @@ async function load() {
   try {
     jobs.value = await api.remoteJobs()
     me.value = await api.me()
+    // 队列概览失败不应影响任务列表展示，所以单独兜住
+    try { queue.value = await api.remoteQueue() } catch (e) { /* 忽略 */ }
   } catch (e) { /* 忽略 */ } finally {
     // 只置一次 false：后面轮询刷新不再回到骨架态
     loading.value = false
@@ -216,6 +229,10 @@ onUnmounted(() => { if (timer) clearInterval(timer) })
   padding: 0 24px;
 }
 .list-head h3 { margin: 0; font-size: 16.5px; }
+
+/* 队列概览放在刷新按钮左边，用弱化的字号，不跟标题抢 */
+.head-right { display: flex; align-items: center; gap: 14px; }
+.queue-chip { font-size: 12.5px; white-space: nowrap; cursor: default; }
 
 .jobs { display: flex; flex-direction: column; gap: 10px; }
 .job { display: flex; align-items: center; gap: 16px; padding: 18px 24px; }

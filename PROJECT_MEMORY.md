@@ -3,6 +3,89 @@
 > **交接用法**：开新会话第一句说「先读 README.md 和 PROJECT_MEMORY.md，只看最新一节，然后做 <具体下一步>，别动其他模块」。README 讲**怎么用/怎么部署**，本文件讲**做到哪、为什么这么做、接下来做什么**。
 > 每完成一块完整功能就往下追加一节（格式见文末）。上下文到 10 万 token 左右就换会话。
 
+## 收工状态（2026-11-30 09:40，本轮「下载器全局调度」收工）
+
+- 分支 `main`，迁移 **V14__remote_scheduler.sql**（已执行，schema 在 v14）
+- 下载器从「来一个跑一个」改成「入队 + 全局并发上限 + 失败退避重试 + 重启收敛」
+- 四项需求里**第①项（分享/下载器自动调度）的后半段已完成**；分享侧的零拷贝转存本来就有，不用走下载器
+
+### 本轮做的
+
+**修的是三个已经存在的真实故障**（不是新功能）：
+
+1. **来一个跑一个**：`RemoteController.create()` 建完任务立刻 `start()`，没有全局上限。
+   连贴 20 个链接 = 20 个任务同时抢带宽，每个任务自己还开 8~32 路分片。
+2. **失败即终结**：一次网络抖动就永久 `FAILED`，用户只能重贴。
+3. **重启即卡死**：`running` 只是进程内 `ConcurrentHashMap`，进程重启后库里写着
+   `RUNNING` 的行再没人来收，永远停在「下载中」。
+
+**改法**：`create()` 只入队（`PENDING` + `next_run_at=now()`），新增 `RemoteScheduler`
+每 2 秒按 `drive.remote.max-concurrent`（默认 2）补位。`claimNext()` 用
+`UPDATE ... WHERE id = (SELECT ... FOR UPDATE SKIP LOCKED) RETURNING id` 原子抢占。
+启动时 `recoverInterrupted()` 把 `RUNNING` 收敛回 `PENDING`（`.part` 分片还在，续传接着跑）。
+
+### 关键决定
+
+- **本站分享不走下载器**（上一轮已定，本轮确认）：分享和下载器共用同一个 blobstore，
+  转存是零拷贝，让下载器 HTTP 自下载等于把磁盘文件读出来走一遍网络再写回去。
+- **`Job` record 加 `ownerId` 字段**：落盘要按 owner 取根目录，原实现靠 ThreadLocal 传，
+  记录里带上就不用了。前端忽略多余字段，零改动。
+- **`claimNext()` 故意不加 `@Transactional`**：单条语句本身原子。套进外层事务后
+  行锁要持到提交，两个线程互相等待，`SKIP LOCKED` 也救不了「已选中未提交」那行。
+- **`recoverInterrupted()` 只在启动时调一次**，不做成定时任务 —— 否则会把别的实例
+  正在跑的任务抢回来，两实例各下一遍。
+
+### 踩的坑 / 发现（重要）
+
+- **`Accept-Ranges` 是可选头，不能拿它判断能否分段**。实测 `speed.cloudflare.com`
+  支持 Range 但 HEAD 不声明它；原 `probe()` 一看到没有就降级单线程，下载「成功」了
+  但 `chunks_total=1`，多线程形同虚设。改成正判定：**真发 `Range: bytes=0-0`，
+  看回没回 206 + `Content-Range`**。
+- **续传时 `chunks_done` 会超 `chunks_total`**（实测 11/8）：续传分支对已存在的分片
+  又调了一次 `bumpDone()`。改成开跑前按磁盘实际分片**重算并重置**计数。
+- **`putFile` 同名会覆盖并记版本历史**，重试不幂等。`store()` 里先按「同名 + 同 sha」
+  查一次 `findSameNode()`，命中就复用节点不重写（实测日志「复用节点 399（不重复写入）」
+  且 `drv_version` 全程 0 条）。
+- **`make_interval(mins => ?)` 而不是字符串拼 `interval`**，`?` 传 int 更干净。
+- **Docker Hub 会瞬断**：`build` 报 `failed to resolve source metadata ... EOF`。
+  重试一次即可；**`build` 和 `up` 不能串成一条命令**，否则 build 失败也照样把旧镜像
+  拉起来、看不出新代码没进去。验证要看 `docker images --format '{{.CreatedAt}}'` 和
+  jar 里 class 的 mtime。
+
+### 已完成（可查证的）
+
+全部在容器里跑真实数据验证，不是桩测：
+
+| 验证项 | 实测结果 |
+|---|---|
+| 全局并发上限 2 | 4 个 50MB 任务，每 0.5s 采样 30 次，**RUNNING 峰值恒为 2**，从未超发 |
+| 多线程分段真生效 | `proof.ovh.net` 10MB → `chunks_total=2, chunks_done=2`，sha256 三方一致 |
+| 无 Range 正确降级 | `speed.cloudflare.com`（忽略 Range）→ `chunks_total=1` 单线程跑完 50MB，sha256 一致 |
+| 失败重试退避 | 404 源：`attempt 1→2` 隔 10s，`2→3` 隔 20s，第三次判 FAILED，总 32.9s |
+| 重启收敛 | 构造 RUNNING 残留（attempt=1，3/8 片）→ 重启 → 日志「重启收敛：1 个中断任务退回队列」，续传完成 8/8 |
+| 续传计数不溢出 | 库里故意留 `chunks_done=8` 而磁盘 0 片 → 重跑后仍是 `8/8`，不再出现 11/8 |
+| 落盘幂等 | 同任务重跑 → 「复用节点 399（不重复写入）」，`drv_version` 计数 0→0 |
+| 队列接口 | `GET /api/v1/remote/queue` → `{running, pending, maxConcurrent:2}`；无 token 时 41000 未登录 |
+| 前端渲染 | 下载器页 `.queue-chip` 75×19，`head-right` 两个子元素，未被内页规则撑宽 |
+
+### 改动文件
+
+- 新增 `backend/.../remote/RemoteScheduler.java`（调度器）
+- 新增 `backend/src/main/resources/db/migration/V14__remote_scheduler.sql`
+- 重写 `backend/.../remote/RemoteDownloadService.java`（内核保留，加调度层）
+- `backend/.../remote/RemoteController.java`（去掉直接 start，加 `/queue`）
+- `backend/src/main/resources/application.yml`（`remote:` 段加 8 个调度参数）
+- `frontend/src/api.js`、`frontend/src/pages/Downloader.vue`（队列概览）
+
+### 待办 / 下一步
+
+1. **②文档嵌套**（只读阅读页）—— 下一轮做这个
+2. **③创建链接**（把文件变成可粘贴的分享短链）
+3. **④挂 OneDrive** —— 建议只做「备份导出」，别做双向同步
+4. 分享侧「一键存进我的网盘」前端入口还没做（后端 `POST /shares/{id}/save` 早就有了，
+   但公开分享页没有转存按钮，要登录后再点）
+5. **备份脚本**仍然一个都没有（pgdata / blobs / remote / searchidx 四个卷裸奔）
+
 ## 收工状态（2026-11-30 00:40，本轮「右键菜单被撑成横条」收工）
 
 - 分支 `main`，无迁移

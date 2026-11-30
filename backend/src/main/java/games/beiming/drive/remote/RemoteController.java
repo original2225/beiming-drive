@@ -27,13 +27,32 @@ public class RemoteController {
                             Integer workers) {
     }
 
+    /**
+     * 建任务 = 入队。**不再**在这里 start()：
+     * 什么时候真的开跑由 {@code RemoteScheduler} 按全局并发上限决定。
+     * 用户看到的状态会是「排队中」，轮到它才变「下载中」。
+     */
     @PostMapping("/jobs")
     public ApiResponse<RemoteDownloadService.Job> create(@Valid @RequestBody CreateReq req) {
         long uid = currentUser.require().userId();
-        RemoteDownloadService.Job job = service.create(uid, req.url(), req.filename(),
-                req.targetParentId(), req.workers());
-        service.start(uid, job.id());
-        return ApiResponse.ok(service.byId(uid, job.id()));
+        return ApiResponse.ok(service.create(uid, req.url(), req.filename(),
+                req.targetParentId(), req.workers()));
+    }
+
+    /** 队列概览：前端拿它显示「排队中 N 个 / 并发上限 M」。 */
+    public record QueueInfo(int running, int pending, int maxConcurrent) {
+    }
+
+    @GetMapping("/queue")
+    public ApiResponse<QueueInfo> queue(@org.springframework.beans.factory.annotation.Value(
+            "${drive.remote.max-concurrent:2}") int maxConcurrent) {
+        long uid = currentUser.require().userId();
+        int running = 0, pending = 0;
+        for (RemoteDownloadService.Job j : service.list(uid)) {
+            if ("RUNNING".equals(j.status())) running++;
+            else if ("PENDING".equals(j.status())) pending++;
+        }
+        return ApiResponse.ok(new QueueInfo(running, pending, maxConcurrent));
     }
 
     @GetMapping("/jobs")
