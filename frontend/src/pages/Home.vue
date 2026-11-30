@@ -269,6 +269,7 @@
       <!-- 空白处右键 -->
       <template v-else>
         <div class="ctx-item" @click="ctxDo(() => fileInput.click())">上传文件</div>
+        <div class="ctx-item" @click="ctxDo(() => folderInput.click())">上传文件夹</div>
         <div class="ctx-item" @click="ctxDo(newFolder)">新建文件夹</div>
         <div class="ctx-sep"></div>
         <div class="ctx-item" @click="ctxDo(refresh)">刷新</div>

@@ -68,7 +68,10 @@
           </div>
         </div>
         <div class="row-edit">
-          <input v-model="nickInput" class="ipt" maxlength="64"
+          <!-- name 故意取一个非标准字段名 + autocomplete=off：
+               否则 Chrome 会把登录邮箱自动填进昵称框（截图上就是这么显示成邮箱的）。 -->
+          <input v-model="nickInput" class="ipt" maxlength="64" type="text"
+                 name="drive-nick" autocomplete="off" autocorrect="off" spellcheck="false"
                  :placeholder="me.nickname" @keyup.enter="saveNickname" />
           <button class="btn btn-primary btn-sm"
                   :disabled="nickBusy || !nickChanged"
