@@ -237,7 +237,6 @@ onMounted(async () => {
 /// route.query.dir 暴露（见 Home.vue），这里统一拼进来。
 function contentKeyOf(r) {
   if (r.path === '/shares') return 'shares'
-  if (r.path === '/downloader') return 'downloader'
   if (r.path === '/docs') return 'docs'
   if (r.path === '/storage') return 'storage'
   if (r.path === '/profile') return 'profile'
@@ -248,7 +247,7 @@ function contentKeyOf(r) {
 }
 
 /// 导航项顺序固定，四个页面共用。回收站以前只有「我的文件」侧栏里有，
-/// 导致切到分享/下载器时侧栏会突然少一项 —— 这里统一成四项。
+/// 导致切到分享时侧栏会突然少一项 —— 这里统一成四项。
 /* 导航图标用内联 SVG 而不是 emoji。
    原因：emoji（🗂 🔗 🗑）是彩色位图字体，`color` 管不了它 ——
    收起态没有文字兜底，四个图标颜色深浅不一、还各自带一套配色，
@@ -259,8 +258,6 @@ const navs = [
     path: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z' },
   { key: 'shares', label: '我的分享', to: '/shares',
     path: 'M10 13a5 5 0 0 0 7.5.5l2-2a5 5 0 0 0-7-7l-1 1M14 11a5 5 0 0 0-7.5-.5l-2 2a5 5 0 0 0 7 7l1-1' },
-  { key: 'downloader', label: '专属下载器', to: '/downloader',
-    path: 'M12 4v11m0 0l-4-4m4 4l4-4M4 19h16' },
   /* 「文档库」入口 2026-11-30 下架：文档库要缝进北冥官网，网盘里不再内嵌阅读页，
      云盘这边只留一篇使用指南。Docs.vue / DocTreeService / markdown.js 全部保留、
      路由 /docs 仍可直达（管理员自己看），撤的只是导航里的这一格。
@@ -312,7 +309,6 @@ const curShowQuota = computed(() =>
 const curActive = computed(() => {
   if (props.active) return props.active
   if (route.path === '/shares') return 'shares'
-  if (route.path === '/downloader') return 'downloader'
   if (route.path === '/docs') return 'docs'
   // 个人页 / 存储页不属于左侧四项，保持全都未选中 ——
   // 否则停在「个人信息」却高亮「我的文件」，位置反馈是错的。

@@ -3,6 +3,62 @@
 > **交接用法**：开新会话第一句说「先读 README.md 和 PROJECT_MEMORY.md，只看最新一节，然后做 <具体下一步>，别动其他模块」。README 讲**怎么用/怎么部署**，本文件讲**做到哪、为什么这么做、接下来做什么**。
 > 每完成一块完整功能就往下追加一节（格式见文末）。上下文到 10 万 token 左右就换会话。
 
+## 2026-11-30 22:50｜云盘与下载器分开：内置下载器整体撤除，多线程交给本机外部下载器
+
+花蝉原话：「我现在要云盘和多线程下载区分开，多线程下载器是外部程序，web调用桌面的比如gopeed这种外部下载器」。
+
+### 撤掉了什么（要找回就 `git revert` 这一笔）
+
+- 后端 `games/beiming/drive/remote/` 三个类全删（`RemoteController` / `RemoteDownloadService` / `RemoteScheduler`）。
+  顺带消掉一个 SSRF 面：原来任何登录用户都能让服务器去抓任意 URL 存进网盘。
+- 前端 `pages/Downloader.vue` 删除；`main.js` 路由、`AppShell` 导航项与两处路由判断、`api.js` 的 5 个 remote 方法、
+  `SpaWebController` 白名单里的 `/downloader` 一并清掉。
+- 设置页「下载线程数」整块换成「本机下载器」——线程数由外部下载器自己管，留着就是空壳。
+- `application.yml` 的 `remote:` 段（workers-max / max-concurrent / 重试 / stale-minutes）删除。
+- 删了过期截图 `docs/screenshots/07-downloader.png`。
+
+### 有意留下的
+
+- `drv_remote_job` 表与 V1/V14 迁移**没动**：Flyway 迁移文件删掉会让已有库 checksum 校验失败。
+  表留着不用，确认不要了再加一条 drop 迁移。
+- compose 的 `remote` 卷保留（历史临时分片），README 里标成「已撤、不需要备份」。
+
+### 新功能：推送到本机下载器
+
+- 新文件 `frontend/src/lib/downloader.js`。配置存 localStorage（键 `drive_downloader`，地址 + Token），
+  不进服务端 —— Token 是本机的东西，跟着浏览器走。
+- `testConn()` 打 `GET /api/v1/info`；`pushTasks()` 单个走 `POST /api/v1/tasks`，
+  多个走 `POST /api/v1/tasks/batch`（批量整批失败时再逐个重试，好点名是哪几个没进去）。
+- **网页为什么能直接调**：Gopeed 的 HTTP 服务外面包了 `gorilla/handlers.CORS`，
+  `AllowedOrigins: *`、`AllowedHeaders` 里含 `X-Api-Token`，所以带自定义头的 POST 也能过预检，
+  不需要浏览器扩展、也不需要本地助手进程。依据是读 `pkg/rest/server.go` 源码，不是猜的。
+- 入口六处：文件右键「用下载器下载」、行尾 ⋯ 菜单、预览窗、批量条「发送到下载器」、
+  分享弹窗的直链行、分享页 `/s/{id}`（游客也能用，走公开 `/dl`）。
+- 推送地址必须是**绝对地址**（`location.origin + downloadUrl(id)`）——下载器是另一个进程，看不见页面的 origin。
+- 已知限制：云盘若用局域网 IP 打开，浏览器可能因私有网络访问策略拦住到 `127.0.0.1` 的请求；
+  提示文案和指南里都写了「改用 `http://127.0.0.1:8140` 打开再试」。
+
+### 踩到的
+
+- `.dockerignore` 排除了 `**/dist`、`**/target`，所以 `Dockerfile.quick`（COPY 宿主产物）在默认上下文下
+  必然报 `/frontend/dist: not found`。本机快速验证要么另给忽略文件，要么老实走多阶段 Dockerfile。
+- `compose build` 期间 Docker Desktop 重启过一次，`drive-app` 被自动拉起、显示 healthy，
+  但跑的还是**旧镜像**。判据：`docker inspect drive-app --format '{{.Image}}'` 与
+  `docker inspect beiming-drive-app:latest --format '{{.Id}}'` 不相等就是没换，得 `up -d --no-build app`。
+- 改动顺序应该是「代码全改完 → 构建 → 起容器」。本轮先构建后又改了白名单和配置，白重建了一次镜像。
+
+### 验过的
+
+- `npm run build` 通过；`mvn.cmd -DskipTests package` 通过（**必须全路径 `mvn.cmd`**，
+  git-bash 裸 `mvn` 报 `ClassNotFoundException: plexus.classworlds.launcher.Launcher`）。
+- 镜像内 `grep -l '用下载器下载' /app/web/assets/*.js` 命中；
+  `unzip -l /app/app.jar | grep -c games/beiming/drive/remote` = 0。
+
+### 下一步
+
+- **真机联调没做**：这台机器没装 Gopeed，`testConn` 与推送只在代码层验过，还没对着真下载器跑通一次。
+- 「让服务器去网上抓文件存进网盘」（离线下载）是另一件事，要单独提，别顺手把 remote 包加回来。
+
 ## 2026-11-30｜个人资料归位：撤设置页账户格、QQ 绑定下架、线程到 32
 
 花蝉看两张截图后指的三件事，一起处理。
@@ -954,6 +1010,34 @@
 ## 与旧项目的关系
 
 `C:\Users\15780\beiming-pan`（Cloudreve 4.17 换前端 + Python 旁挂）是**上一版，方向是错的**——Cloudreve 后端闭源改不了内核。只留作数据导入来源和参照，不再演进。
+
+## 2026-11-30 22:40｜个人信息页头像换不了：前端 1 MB 硬限制 → 改自动压缩
+
+### 主题
+
+花蝉报「个人信息页上传图片失败、个人信息保存也失败」。后端全部正常（实测 `GET /auth/profile`、`GET/PUT /account/profile`、`POST /auth/avatar` 全 200），问题在前端：三个头像入口都硬卡「1 MB + png/jpeg/webp/gif」，手机照片 2–5 MB 一律被拦，用户只看到一句 1.8 秒就消失的 toast。
+
+### 关键决定（我定的，待他确认）
+
+- 新增 `frontend/src/lib/image.js` 的 `prepareAvatar(file)`：大于 512 KB 的图用 canvas 缩到最长边 512px、输出 WebP(0.9)，透明通道保留；WebP 编码不可用时退回 JPEG 并先铺白底；输入上限放宽到 20 MB（只是防呆）。
+- 三个入口（`pages/Profile.vue`、`components/SideRail.vue`、`pages/Home.vue`）统一调用它，各自删掉 1 MB 判断。
+
+### 已完成（可查证的）
+
+- 实测：1000×1000 随机噪点 PNG **3.28 MB** → 上传后落盘 `avatar/1-1796049529516.webp`，**185.7 KB**，toast「头像已更新」，GET 该图 200。
+- `npm run build` 通过（114 modules，4.36 s）；`docker compose -f compose.prod.yml build app` 后 `up -d`，容器 healthy、`/actuator/health` 里 db UP、首页 200、搜索索引对齐 55 条。
+
+### 踩的坑 / 发现
+
+- **把服务搞挂了几分钟，原因是我自己**：先前在官网目录 `set -a && . ./compose.local.env && set +a`，那个 `POSTGRES_PASSWORD` 留在了这个持久 terminal 会话里；随后在 drive 目录跑 `docker compose -f compose.prod.yml up -d app`，compose 优先用 shell 环境变量，于是 app 与 postgres 都被**用官网的密码重建**。postgres 的数据卷里仍是 drive 的旧密码 → `password authentication failed for user "beiming"`，app 进入重启循环、首页 000。修法：`unset POSTGRES_PASSWORD POSTGRES_USER POSTGRES_DB SPRING_DATASOURCE_*` 后 `up -d --force-recreate`。**跨项目操作 compose 前必须先确认 shell 里没有另一个项目的 DB 变量。**
+- `docker compose up -d app` 会把 compose 文件里的依赖一并纳入，postgres 被连带重建；重建本身不动数据卷，但密码环境变量会跟着换。
+- 个人信息页「保存」实测是通的：`PUT /account/profile` 改 bio 200、`PUT /auth/nickname` 200；页面提示只在 toast 里挂 1.8 秒，容易被当成「点了没反应」。
+- 仓库里另有会话在改 `Home.vue`/`Settings.vue`/`ShareView.vue`（下载器集成，未提交），本次构建把它们一起带上了——它们能通过 `vite build`，但不是我们这轮验的东西。
+
+### 待办 / 下一步
+
+- 等花蝉说清「保存失败」的具体现象（哪个按钮、有没有弹提示），再决定要不要动保存按钮的 UX。
+- 那个会话的下载器改动仍未提交，收工时注意别和自己的改动混在一个提交里。
 
 ## 追加格式（以后每块功能完成后照这个写）
 

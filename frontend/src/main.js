@@ -5,7 +5,6 @@ import App from './App.vue'
 import Login from './pages/Login.vue'
 import Home from './pages/Home.vue'
 import Shares from './pages/Shares.vue'
-import Downloader from './pages/Downloader.vue'
 import Storage from './pages/Storage.vue'
 import Profile from './pages/Profile.vue'
 import Settings from './pages/Settings.vue'
@@ -21,7 +20,6 @@ const router = createRouter({
     { path: '/public', component: () => import('./pages/PublicHome.vue'), meta: { public: true } },
     { path: '/', component: Home },
     { path: '/shares', component: Shares },
-    { path: '/downloader', component: Downloader },
     { path: '/docs', component: () => import('./pages/Docs.vue') },
     { path: '/storage', component: Storage },
     { path: '/profile', component: Profile },

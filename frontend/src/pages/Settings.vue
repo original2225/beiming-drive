@@ -136,17 +136,26 @@
 
         <!-- ============ 传输 ============ -->
         <div v-if="tab === 'transfer'" class="st-group">
-          <h3 class="grp-title">下载</h3>
+          <h3 class="grp-title">本机下载器</h3>
+          <p class="grp-desc">
+            云盘不再自己下载文件 —— 多线程交给本机的下载器（Gopeed 等）跑，快得多，也不占服务器带宽。
+            在下载器的「设置 → 下载器 → API」里打开服务，把地址和 Token 填到这里。
+          </p>
           <div class="field">
-            <span class="field-label">下载线程数</span>
-            <div class="seg">
-              <button v-for="n in [4, 8, 16, 32]" :key="n" class="seg-btn"
-                      :class="{ on: transfer.threads === n }" @click="setTransfer('threads', n)">
-                {{ n }} 线程
-              </button>
-            </div>
-            <div class="tip">8 是最稳的档。32 已是服务器上限（后端 workers-max 也是 32），
-              再往上对端多半会限速或者直接封 IP，快不了还容易被掐断。</div>
+            <span class="field-label">API 地址</span>
+            <input v-model="dl.base" class="ipt" placeholder="http://127.0.0.1:9999" />
+          </div>
+          <div class="field">
+            <span class="field-label">API Token</span>
+            <input v-model="dl.token" class="ipt" type="password" placeholder="没设 Token 就留空" />
+            <div class="tip">只存在这台浏览器里，不上传服务器；换台电脑要重新填一次。</div>
+          </div>
+          <div class="actions">
+            <button class="btn btn-sm btn-primary" @click="saveDl">保存</button>
+            <button class="btn btn-sm" :disabled="dlTesting" @click="testDl">
+              {{ dlTesting ? '测试中…' : '测试连接' }}
+            </button>
+            <span v-if="dlMsg" class="saved-tip" :class="{ err: dlMsg.err }">{{ dlMsg.text }}</span>
           </div>
 
           <div class="divider"></div>
@@ -167,6 +176,7 @@
 import { ref, reactive, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api.js'
+import { getCfg, saveCfg, testConn } from '../lib/downloader.js'
 import ThemeSelect from '../components/ThemeSelect.vue'
 
 const route = useRoute()
@@ -311,12 +321,41 @@ function readPref(key, fallback) {
 const display = reactive(readPref(DKEY, {
   density: 'comfortable', sort: 'name', view: 'list', zone: 'local', timeFmt: 'abs',
 }))
-const transfer = reactive(readPref(TKEY, { threads: 8, dup: 'rename' }))
+const transfer = reactive(readPref(TKEY, { dup: 'rename' }))
 
 function setDisplay(k, v) { display[k] = v; persistDisplay() }
 function setTransfer(k, v) { transfer[k] = v; persistTransfer() }
 function persistDisplay() { localStorage.setItem(DKEY, JSON.stringify(display)) }
 function persistTransfer() { localStorage.setItem(TKEY, JSON.stringify(transfer)) }
+
+/* ---------- 本机下载器（外部程序） ----------
+   云盘只负责发地址，下载由本机的 Gopeed 这类程序跑。配置存 localStorage：
+   Token 是本机的东西，跟着浏览器走，不进服务器。 */
+const dl = reactive(getCfg())
+const dlMsg = ref(null)      // { err: boolean, text }
+const dlTesting = ref(false)
+
+function saveDl() {
+  const next = saveCfg(dl)
+  dl.base = next.base
+  dl.token = next.token
+  dlMsg.value = { err: false, text: '已保存' }
+}
+
+async function testDl() {
+  dlMsg.value = null
+  dlTesting.value = true
+  try {
+    // 用当前输入框里的值测，不必先点保存 —— 填错了当场就知道
+    const info = await testConn({ base: dl.base, token: dl.token })
+    dlMsg.value = { err: false, text: info.version ? `连上了，下载器版本 ${info.version}` : '连上了' }
+  } catch (e) {
+    dlMsg.value = { err: true, text: e.message || '连不上' }
+  } finally {
+    dlTesting.value = false
+  }
+}
+
 
 /* ---------- 生命周期 ---------- */
 onMounted(async () => {

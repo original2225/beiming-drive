@@ -105,6 +105,7 @@
             <button class="pick-btn" @click="clearPick">取消选择</button>
             <span class="pick-spacer"></span>
             <button v-if="view !== 'trash'" class="pick-btn" @click="pickDownloadZip">打包下载</button>
+            <button v-if="view !== 'trash'" class="pick-btn" @click="pickSendToDownloader">发送到下载器</button>
             <button v-if="view === 'trash'" class="pick-btn danger" @click="pickPurge">彻底删除</button>
             <button v-else class="pick-btn danger" @click="pickRemove">移入回收站</button>
           </div>
@@ -193,6 +194,8 @@
                 <div v-if="menuFor === it.id" class="menu" @click.stop>
                   <div v-if="it.kind === 'file' && canPreview(it)" class="menu-item"
                        @click="preview(it)">在线预览</div>
+                  <div v-if="it.kind === 'file'" class="menu-item"
+                       @click="sendToDownloader([it])">用下载器下载</div>
                   <div v-if="it.kind === 'file'" class="menu-item" @click="openVersions(it)">历史版本…</div>
                   <div class="menu-item" @click="doRename(it)">重命名</div>
                   <div class="menu-item" @click="openMove(it)">移动到…</div>
@@ -249,6 +252,7 @@
           <template v-else>
             <div v-if="canPreview(ctxMenu.node)" class="ctx-item" @click="ctxDo(preview)">在线预览</div>
             <div class="ctx-item" @click="ctxDo(download)">下载</div>
+            <div class="ctx-item" @click="ctxDo(sendToDownloader)">用下载器下载</div>
           </template>
           <div class="ctx-item" @click="ctxDo(share)">分享…</div>
           <div class="ctx-sep"></div>
@@ -334,6 +338,7 @@
             <span class="link-tag">直链</span>
             <input class="input" :value="shareBox.result.direct" readonly @focus="$event.target.select()" />
             <button class="btn btn-sm" @click="copy(shareBox.result.direct)">复制</button>
+            <button class="btn btn-sm" @click="pushShareDirect">用下载器下载</button>
           </div>
           <div class="qr-row">
             <img v-if="shareBox.result.qr" class="qr-img" :src="shareBox.result.qr" alt="分享二维码" />
@@ -507,6 +512,7 @@
           <div class="pv-name" :title="previewBox.node.name">{{ previewBox.node.name }}</div>
           <div class="pv-actions">
             <button class="btn btn-sm" @click="download(previewBox.node)">下载</button>
+            <button class="btn btn-sm" @click="sendToDownloader([previewBox.node])">用下载器下载</button>
             <button class="btn btn-sm" @click="previewBox = null">关闭</button>
           </div>
         </div>
@@ -528,6 +534,8 @@ import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, setToken, getToken, downloadUrl, previewUrl, thumbUrl } from '../api.js'
 import { qrDataUrl, directLink } from '../lib/qr.js'
+import { prepareAvatar } from '../lib/image.js'
+import { isConfigured, pushTasks } from '../lib/downloader.js'
 
 const router = useRouter()
 const CHUNK = 8 * 1024 * 1024
@@ -670,17 +678,15 @@ function pickAvatar() {
 }
 
 async function onAvatarPicked(e) {
-  const file = e.target.files && e.target.files[0]
+  let file = e.target.files && e.target.files[0]
   // 选完立刻清空，否则同一个文件第二次选不会触发 change
   e.target.value = ''
   if (!file) return
 
-  if (!/^image\/(png|jpeg|webp|gif)$/.test(file.type)) {
-    showToast('只支持 PNG / JPEG / WebP / GIF 图片', 'err')
-    return
-  }
-  if (file.size > 1024 * 1024) {
-    showToast('头像不能超过 1 MB', 'err')
+  try {
+    file = await prepareAvatar(file)   // 大图先缩到 512px 的 WebP，手机照片也能传
+  } catch (err) {
+    showToast(err?.message || '这张图片用不了', 'err')
     return
   }
 
@@ -1237,6 +1243,42 @@ async function uploadOne(file, parent = currentId.value) {
 
 function download(it) { window.open(downloadUrl(it.id), '_blank') }
 
+/* ---------------- 发送到本机下载器 ----------------
+   云盘自己不下载：把绝对地址推给用户电脑上的多线程下载器（Gopeed 等）。
+   注意必须是绝对地址 —— 下载器是另一个进程，看不见本页的 origin。 */
+function absDownloadUrl(it) { return location.origin + downloadUrl(it.id) }
+
+async function sendToDownloader(nodes) {
+  menuFor.value = null
+  const list = (Array.isArray(nodes) ? nodes : [nodes]).filter(Boolean)
+  const files = list.filter(n => n.kind === 'file')
+  const skipped = list.length - files.length
+  if (!files.length) {
+    showToast('文件夹不能直接推送，先「打包下载」再解压', 'err')
+    return
+  }
+  if (!isConfigured()) {
+    showToast('还没配置本机下载器：设置 → 传输 → 本机下载器', 'err')
+    return
+  }
+  try {
+    const r = await pushTasks(files.map(n => ({ url: absDownloadUrl(n), name: n.name })))
+    if (r.failed.length) {
+      const names = r.failed.slice(0, 2).map(f => f.name).join('、')
+      showToast(`${r.ok} 个已推送，${r.failed.length} 个失败：${names}`, 'err')
+      return
+    }
+    showToast(`已推送 ${r.ok} 个任务到本机下载器${skipped ? `（跳过 ${skipped} 个文件夹）` : ''}`)
+  } catch (e) {
+    showToast(e.message || '推送失败', 'err')
+  }
+}
+
+/// 选中若干项一起推
+function pickSendToDownloader() {
+  sendToDownloader(items.value.filter(n => picked.value.has(n.id)))
+}
+
 /**
  * 打包下载。POST 拿不到浏览器原生下载，只能 fetch 成 blob 再用 a[download] 触发保存。
  * 目录也能直接打包（后端会递归）。
@@ -1598,6 +1640,22 @@ async function doShare() {
   } catch (e) { showToast(e.message, 'err') }
 }
 function copy(txt) { navigator.clipboard.writeText(txt).then(() => showToast('已复制')) }
+
+/// 把刚生成的直链推给本机下载器。直链是公开地址（带提取码），下载器不需要登录态。
+async function pushShareDirect() {
+  const s = shareBox.value
+  if (!s?.result?.direct) return
+  if (!isConfigured()) {
+    showToast('还没配置本机下载器：设置 → 传输 → 本机下载器', 'err')
+    return
+  }
+  try {
+    await pushTasks([{ url: s.result.direct, name: s.node.name }])
+    showToast('已推送到本机下载器')
+  } catch (e) {
+    showToast(e.message || '推送失败', 'err')
+  }
+}
 
 /* ---------------- 历史版本 ----------------
    列表页面上看不到「这个文件有没有历史」，每次都拉一遍太浪费请求。

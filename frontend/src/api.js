@@ -134,14 +134,7 @@ export const api = {
   zipFiles: (ids, name) =>
     request('/files/zip', { method: 'POST', body: { ids, name }, raw: true }),
 
-  // --- 远程下载 ---
-  createRemote: (url, filename, targetParentId, workers) =>
-    request('/remote/jobs', { method: 'POST', body: { url, filename, targetParentId, workers } }),
-  remoteJobs: () => request('/remote/jobs'),
-  remoteQueue: () => request('/remote/queue'),
   docTree: (rootId) => request('/docs/tree' + (rootId ? '?rootId=' + rootId : '')),
-  cancelRemote: (id) => request(`/remote/jobs/${id}/cancel`, { method: 'POST' }),
-  deleteRemote: (id) => request(`/remote/jobs/${id}`, { method: 'DELETE' }),
 
   // --- 账号与设置（AccountController） ---
   accountProfile: () => request('/account/profile'),

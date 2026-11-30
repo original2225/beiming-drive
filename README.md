@@ -28,7 +28,8 @@
 ### 下载
 
 - HTTP Range，浏览器内断点续传
-- 内置下载器：任务跑在服务器上，关掉浏览器也继续；多线程分段、失败重试 3 次（间隔 10s→20s）、并发上限、进程重启后续传
+- **多线程交给本机下载器**（Gopeed 等外部程序）：文件右键 / 预览窗 / 分享直链都能一键推过去，
+  云盘只发地址、不转发流量，服务器带宽不被下载占满
 - 按用户设置下载限速
 
 ### 账号与权限
@@ -69,20 +70,20 @@ sed -i "s|^DRIVE_JWT_SECRET=.*|DRIVE_JWT_SECRET=$(openssl rand -hex 32)|" .env
 |---|---|
 | `pgdata` | PostgreSQL 数据库（用户、目录树、分享） |
 | `blobs` | 文件实体（按 sha256 分层，相同内容自动去重） |
-| `remote` | 远程下载的临时分片 |
+| `remote` | 早期内置下载器的临时分片（功能已撤，只剩历史数据，不需要备份） |
 | `searchidx` | 搜索索引（派生数据，可重建） |
 
 备份只需要 `pgdata` 和 `blobs` 两个卷。
 
 ## 使用指南
 
-面向使用者：登录、上传、分享、下载器、回收站、常见问题 —— [docs/云盘使用指南.md](docs/云盘使用指南.md)
+面向使用者：登录、上传、分享、下载、回收站、常见问题 —— [docs/云盘使用指南.md](docs/云盘使用指南.md)
 
 ## 截图
 
-| 在线预览 | 专属下载器 |
+| 在线预览 | 右键菜单（文件） |
 |---|---|
-| ![预览](docs/screenshots/05-preview.png) | ![下载器](docs/screenshots/07-downloader.png) |
+| ![预览](docs/screenshots/05-preview.png) | ![右键](docs/screenshots/08-context-menu.png) |
 
 | 右键菜单（空白处） | 新建菜单 |
 |---|---|
@@ -105,7 +106,6 @@ beiming-drive/
 │       ├── auth/      认证、角色、审计
 │       ├── fs/        目录树、上传、预览、回收站、ACL
 │       ├── share/     分享链接与转存
-│       ├── remote/    下载器内核
 │       ├── storage/   文件实体存储
 │       ├── search/    全文搜索
 │       ├── admin/     管理接口

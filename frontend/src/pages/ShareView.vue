@@ -32,6 +32,9 @@
           <button v-if="node.kind === 'file'" class="btn btn-primary" @click="download">
             下载文件
           </button>
+          <button v-if="node.kind === 'file'" class="btn btn-ghost" @click="sendToDownloader">
+            用下载器下载
+          </button>
         </div>
         <div v-if="saveMsg" class="save-msg" :class="saveMsg.kind">{{ saveMsg.text }}</div>
 
@@ -54,6 +57,7 @@
 import { ref, onMounted, computed } from 'vue'
 import { useRoute } from 'vue-router'
 import { api, getToken } from '../api.js'
+import { isConfigured, pushTasks } from '../lib/downloader.js'
 
 const route = useRoute()
 const loading = ref(true)
@@ -103,6 +107,24 @@ async function fetchShare() {
 function download() {
   const q = password.value ? `?password=${encodeURIComponent(password.value)}` : ''
   window.open(`/api/share/${shareId.value}/dl${q}`, '_blank')
+}
+
+/// 把这条分享的直链推给访问者本机的下载器。
+/// 分享页是给陌生人看的，所以这里不要求登录 —— 直链本身就是公开地址（带提取码）。
+async function sendToDownloader() {
+  saveMsg.value = null
+  if (!isConfigured()) {
+    saveMsg.value = { kind: 'err', text: '还没配置本机下载器：先在云盘「设置 → 传输」里填下载器地址。' }
+    return
+  }
+  const q = password.value ? `?password=${encodeURIComponent(password.value)}` : ''
+  const url = `${location.origin}/api/share/${shareId.value}/dl${q}`
+  try {
+    await pushTasks([{ url, name: node.value?.name }])
+    saveMsg.value = { kind: 'ok', text: '已推送到本机下载器，进度在下载器里看。' }
+  } catch (e) {
+    saveMsg.value = { kind: 'err', text: e.message || '推送失败' }
+  }
 }
 
 async function save() {
