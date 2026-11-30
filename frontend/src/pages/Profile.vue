@@ -79,6 +79,25 @@
         <div v-if="nickMsg" class="msg" :class="nickOk ? 'ok' : 'err'">{{ nickMsg }}</div>
       </div>
 
+      <!-- ===== 个人简介 ===== -->
+      <div class="card">
+        <div class="row-head">
+          <div>
+            <div class="row-title">个人简介</div>
+            <div class="row-desc muted">分享页上会显示这一句，不填也行</div>
+          </div>
+        </div>
+        <textarea v-model="bioInput" class="ipt ta" maxlength="500" rows="3"
+                  placeholder="想让别人知道的一句话"></textarea>
+        <div class="bio-foot">
+          <button class="btn btn-primary btn-sm"
+                  :disabled="bioBusy || !bioChanged"
+                  @click="saveBio">{{ bioBusy ? '保存中…' : '保存' }}</button>
+          <span class="counter">{{ (bioInput || '').length }} / 500</span>
+        </div>
+        <div v-if="bioMsg" class="msg" :class="bioOk ? 'ok' : 'err'">{{ bioMsg }}</div>
+      </div>
+
       <!-- ===== 邮箱（只读） ===== -->
       <div class="card">
         <div class="row-head">
@@ -167,6 +186,12 @@ const nickBusy = ref(false)
 const nickMsg = ref('')
 const nickOk = ref(false)
 
+const bioInput = ref('')
+const bioSaved = ref('')   // 服务端当前值，用来判断有没有改动（me 里没有 bio）
+const bioBusy = ref(false)
+const bioMsg = ref('')
+const bioOk = ref(false)
+
 const pwOld = ref('')
 const pwNew = ref('')
 const pwNew2 = ref('')
@@ -180,6 +205,8 @@ const toast = ref('')
 const letter = computed(() => (me.value?.nickname || '?').trim().charAt(0).toUpperCase())
 const nickChanged = computed(() =>
   nickInput.value.trim() && nickInput.value.trim() !== me.value?.nickname)
+const bioChanged = computed(() =>
+  (bioInput.value || '').trim() !== bioSaved.value)
 
 function size(bytes) {
   const b = Number(bytes) || 0
@@ -286,6 +313,38 @@ async function saveNickname() {
   }
 }
 
+/* ---------- 个人简介 ---------- */
+
+/* bio 不在 /auth/profile 的 UserView 里（那个结构只带 nickname/配额/头像），
+   所以单独走账号接口取一次；写也一样，两边都认 bio 这个字段。 */
+async function loadBio() {
+  try {
+    const p = await api.accountProfile()
+    bioSaved.value = p.bio || ''
+    bioInput.value = bioSaved.value
+  } catch (e) {
+    bioSaved.value = ''
+    bioInput.value = ''
+  }
+}
+
+async function saveBio() {
+  if (!bioChanged.value || bioBusy.value) return
+  bioBusy.value = true
+  bioMsg.value = ''
+  try {
+    await api.updateAccountProfile({ bio: bioInput.value.trim() })
+    await loadBio()
+    bioOk.value = true
+    bioMsg.value = '简介已更新'
+  } catch (err) {
+    bioOk.value = false
+    bioMsg.value = err?.message || '保存失败'
+  } finally {
+    bioBusy.value = false
+  }
+}
+
 /* ---------- 密码 ---------- */
 
 async function savePassword() {
@@ -332,6 +391,7 @@ onMounted(async () => {
   try {
     me.value = await api.profile()
     nickInput.value = ''
+    await loadBio()
     syncAvatar()
   } catch (e) { me.value = null }
   finally { loading.value = false }
@@ -432,6 +492,15 @@ h2 { margin: 0 0 6px; font-size: 21px; font-weight: 600; color: var(--ink); }
 .msg { font-size: 13px; }
 .msg.ok { color: #12946a; }
 .msg.err { color: #d64545; }
+
+/* 简介输入框：.ipt 是按单行 input 调的，套到 textarea 上要把高度和行高还给它，
+   否则中文长句会被压成一行高、滚着才能看全。 */
+.ta {
+  width: 100%; display: block; resize: vertical;
+  min-height: 78px; line-height: 1.62; font-family: inherit;
+}
+.bio-foot { display: flex; align-items: center; justify-content: space-between; margin-top: 9px; }
+.counter { font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 
 .btn-danger { color: #d64545; border-color: #f0cccc; }
 .btn-danger:hover { background: #fdf3f3; }

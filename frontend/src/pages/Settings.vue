@@ -17,59 +17,9 @@
 
       <section class="st-panel">
         <!-- ============ 账户 ============ -->
-        <div v-if="tab === 'account'" class="st-group">
-          <div class="avatar-row">
-            <button class="big-ava" :class="{ hasImg: !!avatarUrl }" title="点击更换头像"
-                    @click="avatarInput?.click()">
-              <img v-if="avatarUrl" :src="avatarUrl" alt="" />
-              <span v-else>{{ letter }}</span>
-              <span v-if="avatarBusy" class="ava-spin"></span>
-            </button>
-            <input ref="avatarInput" type="file" accept="image/png,image/jpeg,image/webp,image/gif"
-                   class="hidden-input" @change="onAvatarPicked" />
-            <div class="avatar-side">
-              <div class="avatar-name">{{ form.nickname || '未命名' }}</div>
-              <div class="avatar-hint">点左边的头像换一张，1 MB 以内；右键头像可以移除。</div>
-            </div>
-          </div>
-
-          <label class="field">
-            <span class="field-label">昵称</span>
-            <input v-model="form.nickname" class="ipt" maxlength="64" placeholder="显示在侧栏和分享里" />
-          </label>
-
-          <label class="field">
-            <span class="field-label">个人简介</span>
-            <textarea v-model="form.bio" class="ipt ta" maxlength="500" rows="3"
-                      placeholder="想让别人知道的一句话"></textarea>
-            <span class="counter">{{ (form.bio || '').length }} / 500</span>
-          </label>
-
-          <!-- 绑定方式：邮箱已在注册时确定，只读；QQ 号可改 -->
-          <div class="field">
-            <span class="field-label">登录方式</span>
-            <div class="bind">
-              <div class="bind-row">
-                <span class="bind-key">邮箱</span>
-                <span class="bind-val">{{ me?.email }}</span>
-                <span class="badge ok">已绑定</span>
-              </div>
-              <div class="bind-row">
-                <span class="bind-key">QQ 号</span>
-                <input v-model="form.qq" class="ipt ipt-inline" maxlength="12"
-                       placeholder="绑定后可以用 QQ 找回" />
-              </div>
-            </div>
-            <div class="tip">绑定 QQ 号需要你本人在 QQ 上确认，这里先填上，验证功能还没做。</div>
-          </div>
-
-          <div class="actions">
-            <button class="btn btn-primary" :disabled="saving" @click="saveProfile">
-              {{ saving ? '保存中…' : '保存' }}
-            </button>
-            <span v-if="savedTip" class="saved-tip">{{ savedTip }}</span>
-          </div>
-        </div>
+        <!-- 账户这一格 2026-11-30 撤掉：头像、昵称、个人简介本来属于「用户信息」页，
+             那边已经能改，两处各存一份只会互相覆盖。QQ 绑定一并去掉 —— 验证链路
+             没做，填了也用不上。 -->
 
         <!-- ============ 安全 ============ -->
         <div v-if="tab === 'security'" class="st-group">
@@ -190,12 +140,13 @@
           <div class="field">
             <span class="field-label">下载线程数</span>
             <div class="seg">
-              <button v-for="n in [4, 8, 16]" :key="n" class="seg-btn"
+              <button v-for="n in [4, 8, 16, 32]" :key="n" class="seg-btn"
                       :class="{ on: transfer.threads === n }" @click="setTransfer('threads', n)">
                 {{ n }} 线程
               </button>
             </div>
-            <div class="tip">线程越多越快，但对服务器和网络压力也越大。8 是最稳的档。</div>
+            <div class="tip">8 是最稳的档。32 已是服务器上限（后端 workers-max 也是 32），
+              再往上对端多半会限速或者直接封 IP，快不了还容易被掐断。</div>
           </div>
 
           <div class="divider"></div>
@@ -213,16 +164,15 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted, watch } from 'vue'
+import { ref, reactive, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { api, getToken } from '../api.js'
+import { api } from '../api.js'
 import ThemeSelect from '../components/ThemeSelect.vue'
 
 const route = useRoute()
 const router = useRouter()
 
 const tabs = [
-  { key: 'account', label: '账户', icon: 'M12 3.6a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM4.8 20c.9-3.6 3.8-5.6 7.2-5.6s6.3 2 7.2 5.6' },
   { key: 'security', label: '安全', icon: 'M12 3l7 3v5.5c0 4.3-3 8-7 9.5-4-1.5-7-5.2-7-9.5V6l7-3z' },
   { key: 'display', label: '显示', icon: 'M4 5h16v11H4zM9 20h6M12 16v4' },
   { key: 'transfer', label: '传输', icon: 'M12 4v10m0 0l-4-4m4 4l4-4M4 19h16' },
@@ -230,7 +180,7 @@ const tabs = [
 const tab = ref(normalizeTab(route.query.tab))
 
 function normalizeTab(t) {
-  return tabs.some(x => x.key === t) ? t : 'account'
+  return tabs.some(x => x.key === t) ? t : 'security'
 }
 function switchTab(k) {
   tab.value = k
@@ -238,75 +188,6 @@ function switchTab(k) {
 }
 // 浏览器前进后退时 tab 也要跟着走
 watch(() => route.query.tab, t => { tab.value = normalizeTab(t) })
-
-/* ---------- 账户 ---------- */
-const me = ref(null)
-const form = reactive({ nickname: '', bio: '', qq: '' })
-const saving = ref(false)
-const savedTip = ref('')
-
-const letter = computed(() => (me.value?.nickname || '?').trim().charAt(0).toUpperCase())
-
-const avatarUrl = computed(() => {
-  const key = me.value?.avatarKey
-  if (!key) return ''
-  const q = new URLSearchParams({ v: key, access_token: getToken() || '' })
-  return `/api/v1/auth/avatar?${q}`
-})
-
-async function loadProfile() {
-  try {
-    me.value = await api.me()
-    form.nickname = me.value.nickname || ''
-    form.bio = me.value.bio || ''
-    form.qq = me.value.qq || ''
-    // 「设置」页拿的账号资料比 /me 多一点，失败也不影响主流程
-    try {
-      const p = await api.accountProfile()
-      form.bio = p.bio || ''
-      form.qq = p.qq || ''
-    } catch (e) { /* 接口还没上线时静默 */ }
-  } catch (e) { /* 401 交给路由守卫 */ }
-}
-
-async function saveProfile() {
-  saving.value = true
-  savedTip.value = ''
-  try {
-    await api.updateAccountProfile({
-      nickname: form.nickname,
-      bio: form.bio,
-      qq: form.qq,
-    })
-    await loadProfile()
-    window.dispatchEvent(new CustomEvent('drive:profile-changed'))
-    savedTip.value = '已保存'
-    setTimeout(() => { savedTip.value = '' }, 2200)
-  } catch (e) {
-    savedTip.value = e.message || '保存失败'
-  } finally {
-    saving.value = false
-  }
-}
-
-const avatarInput = ref(null)
-const avatarBusy = ref(false)
-async function onAvatarPicked(e) {
-  const f = e.target.files?.[0]
-  e.target.value = ''
-  if (!f) return
-  if (f.size > 1024 * 1024) { savedTip.value = '头像不能超过 1 MB'; return }
-  avatarBusy.value = true
-  try {
-    const fd = new FormData()
-    fd.append('file', f)
-    await api.uploadAvatar(fd)
-    await loadProfile()
-    window.dispatchEvent(new CustomEvent('drive:profile-changed'))
-  } catch (err) {
-    savedTip.value = err.message || '上传失败'
-  } finally { avatarBusy.value = false }
-}
 
 /* ---------- 安全 ---------- */
 const pw = reactive({ old: '', next: '', again: '' })
@@ -439,7 +320,6 @@ function persistTransfer() { localStorage.setItem(TKEY, JSON.stringify(transfer)
 
 /* ---------- 生命周期 ---------- */
 onMounted(async () => {
-  await loadProfile()
   await loadSecurity()
   await loadDevices()
 })
