@@ -39,7 +39,13 @@
   再决定是复用 `Home.vue` 还是单独一个只读页。
 - 真机 Gopeed 联调：本机 `D:\Program Files\gopeed` 已装且能起（storage 在安装目录下），
   但 REST API 默认没开（9999 未监听），要在桌面端设置里开「API」并拿 token 才能替掉假服务。
-- OneDrive 接入（第 ④ 条需求）仍未开工。
+- OneDrive 接入（第 ④ 条需求）**已打通授权**（2026-11-30 23:35）：本机用 rclone v1.76 走个人版 OAuth，
+  花蝉点了同意，token 落在 `C:\Users\15780\tools\onedrive-token.json`（access 1 小时过期，带 refresh_token）。
+  实测 Graph 可用：`/me/drive` 返回 5.0 GB 总 / 已用 2.0 GB / 余 3.0 GB，`/me/drive/root/children` 能列出 10 项
+  （Documents、Pictures 2.1 GB、分享、图片、文档、附件、OneDrive 入门.pdf 等）。**注意两点**：
+  ① 正式接入必须做 refresh（rclone 的公开 client_id/secret，或以后注册自己的 Azure 应用），不能只存 access_token；
+  ② `Personal Vault` 是加密区，普通 Graph 调用列不出内容，界面上要显式标"不支持"而不是报错。
+  实现方向已定：云盘里加"盘位"（mount），浏览走 Graph 懒加载、不落库，不挂 Windows 盘符（本机没装 WinFsp）。
 
 ## 2026-11-30 22:50｜云盘与下载器分开：内置下载器整体撤除，多线程交给本机外部下载器
 
