@@ -261,8 +261,12 @@ const navs = [
     path: 'M10 13a5 5 0 0 0 7.5.5l2-2a5 5 0 0 0-7-7l-1 1M14 11a5 5 0 0 0-7.5-.5l-2 2a5 5 0 0 0 7 7l1-1' },
   { key: 'downloader', label: '专属下载器', to: '/downloader',
     path: 'M12 4v11m0 0l-4-4m4 4l4-4M4 19h16' },
-  { key: 'docs', label: '文档库', to: '/docs',
-    path: 'M5 4a2 2 0 0 1 2-2h7l4 4v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4zM14 2v4h4M9 12h6M9 16h4' },
+  /* 「文档库」入口 2026-11-30 下架：文档库要缝进北冥官网，网盘里不再内嵌阅读页，
+     云盘这边只留一篇使用指南。Docs.vue / DocTreeService / markdown.js 全部保留、
+     路由 /docs 仍可直达（管理员自己看），撤的只是导航里的这一格。
+     以后要恢复，把下面这行注释打开即可。 */
+  // { key: 'docs', label: '文档库', to: '/docs',
+  //   path: 'M5 4a2 2 0 0 1 2-2h7l4 4v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4zM14 2v4h4M9 12h6M9 16h4' },
   { key: 'trash', label: '回收站', to: null,
     path: 'M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M10 11v6M14 11v6' },
 ]
