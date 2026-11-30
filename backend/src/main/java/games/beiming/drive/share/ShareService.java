@@ -32,18 +32,31 @@ public class ShareService {
         this.files = files;
     }
 
-    public record Share(String id, long ownerId, long nodeId, boolean hasPassword,
+    /**
+     * 一条分享。
+     *
+     * <p>带上 nodeName / nodeKind 是为了让「我的分享」页能直接显示分享的是什么，
+     * 也才能判断能不能给直链 —— 目录没有直链（/dl 只对单个文件有效）。
+     */
+    public record Share(String id, long ownerId, long nodeId, String nodeName, String nodeKind,
+                        boolean hasPassword,
                         Instant expiresAt, int downloadCount, Integer maxDownloads,
                         Instant createdAt) {
     }
 
     private static final RowMapper<Share> MAPPER = (rs, i) -> new Share(
             rs.getString("id"), rs.getLong("owner_id"), rs.getLong("node_id"),
+            rs.getString("node_name"), rs.getString("node_kind"),
             rs.getString("password_hash") != null,
             rs.getTimestamp("expires_at") == null ? null : rs.getTimestamp("expires_at").toInstant(),
             rs.getInt("download_count"),
             (Integer) rs.getObject("max_downloads"),
             rs.getTimestamp("created_at").toInstant());
+
+    /** 分享列表统一带上节点名和类型，前端据此显示「分享的是哪个文件」并判断有无直链。 */
+    private static final String SELECT =
+            "select s.*, n.name as node_name, n.kind as node_kind " +
+            "from drv_share s join drv_node n on n.id = s.node_id ";
 
     private String newId() {
         StringBuilder sb = new StringBuilder(10);
@@ -68,13 +81,13 @@ public class ShareService {
     }
 
     public Share byId(String id) {
-        List<Share> rows = jdbc.query("select * from drv_share where id=?", MAPPER, id);
+        List<Share> rows = jdbc.query(SELECT + "where s.id=? order by s.created_at desc", MAPPER, id);
         if (rows.isEmpty()) throw new DriveException(ErrorCode.NOT_FOUND, "分享不存在");
         return rows.get(0);
     }
 
     public List<Share> listMine(long ownerId) {
-        return jdbc.query("select * from drv_share where owner_id=? order by created_at desc",
+        return jdbc.query(SELECT + "where s.owner_id=? order by s.created_at desc",
                 MAPPER, ownerId);
     }
 

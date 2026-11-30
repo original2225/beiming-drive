@@ -325,10 +325,27 @@
         </label>
         <div v-if="shareBox.result" class="share-out">
           <div class="link-row">
-            <input class="input" :value="shareBox.result" readonly @focus="$event.target.select()" />
-            <button class="btn btn-sm" @click="copy(shareBox.result)">复制</button>
+            <span class="link-tag">分享页</span>
+            <input class="input" :value="shareBox.result.page" readonly @focus="$event.target.select()" />
+            <button class="btn btn-sm" @click="copy(shareBox.result.page)">复制</button>
           </div>
-          <p class="muted tip">把这条链接发给对方就能下载</p>
+          <div v-if="shareBox.result.direct" class="link-row">
+            <span class="link-tag">直链</span>
+            <input class="input" :value="shareBox.result.direct" readonly @focus="$event.target.select()" />
+            <button class="btn btn-sm" @click="copy(shareBox.result.direct)">复制</button>
+          </div>
+          <div class="qr-row">
+            <img v-if="shareBox.result.qr" class="qr-img" :src="shareBox.result.qr" alt="分享二维码" />
+            <p class="muted tip tip-inline">
+              分享页发给对方就能在浏览器里下载<span v-if="shareBox.result.direct">；直链可以直接粘进多线程下载器</span>。
+            </p>
+          </div>
+          <p v-if="shareBox.result.direct && shareBox.password" class="muted tip warn-tip">
+            这条直链里带着提取码明文，只发给可信的人。
+          </p>
+          <p v-if="!shareBox.result.direct" class="muted tip">
+            分享的是文件夹，没有单文件直链 —— 对方打开分享页后自己挑。
+          </p>
         </div>
         <div class="modal-foot">
           <button class="btn" @click="shareBox = null">关闭</button>
@@ -509,6 +526,7 @@
 import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, setToken, getToken, downloadUrl, previewUrl, thumbUrl } from '../api.js'
+import { qrDataUrl, directLink } from '../lib/qr.js'
 
 const router = useRouter()
 const CHUNK = 8 * 1024 * 1024
@@ -1565,13 +1583,17 @@ function reportBatch(ok, failed, okText) {
 }
 
 function share(it) {
-  shareBox.value = { node: it, password: '', hours: null, result: '' }
+  shareBox.value = { node: it, password: '', hours: null, result: null }
 }
 async function doShare() {
   const s = shareBox.value
   try {
     const r = await api.createShare(s.node.id, s.password || null, s.hours || null, null)
-    s.result = `${location.origin}/s/${r.share.id}`
+    const page = `${location.origin}/s/${r.share.id}`
+    // 直链喂给下载器用，目录没有（后端 /dl 只对单文件有效）
+    const direct = directLink(r.share, r.node?.kind || s.node.kind, s.password)
+    // 二维码先编码分享页：扫码的人看到的是「这是什么文件」的页面，而不是直接开始下载
+    s.result = { page, direct, qr: await qrDataUrl(page) }
   } catch (e) { showToast(e.message, 'err') }
 }
 function copy(txt) { navigator.clipboard.writeText(txt).then(() => showToast('已复制')) }
@@ -2205,5 +2227,20 @@ onUnmounted(() => {
 .toast-enter-active, .toast-leave-active { transition: opacity .18s, transform .18s; }
 .toast-enter-from, .toast-leave-to { opacity: 0; transform: translateX(-50%) translateY(8px); }
 .share-out { margin-top: 14px; padding-top: 14px; border-top: 1px dashed var(--line); }
-.link-row { display: flex; gap: 8px; }
-.tip { font-size: 12.5px; margin: 8px 0 0; }</style>
+.link-row { display: flex; gap: 8px; align-items: center; }
+.link-row + .link-row { margin-top: 8px; }
+/* 行首两字标签：「分享页」「直链」——不带标签的两条等长 URL 长得很像，
+   分不清哪条是给人点的、哪条是给下载器的。 */
+.link-tag { flex: 0 0 44px; font-size: 12.5px; color: var(--ink-2); }
+.tip { font-size: 12.5px; margin: 8px 0 0; }
+/* 二维码与第一句说明并排：竖向堆叠会把弹窗顶高，而二维码本身只是辅助。
+   说明只占右侧一条，长句子换到下面通栏（见下方 .warn-tip），免得挤出孤字。 */
+.qr-row { display: flex; gap: 12px; align-items: center; margin-top: 12px; }
+.qr-img {
+  width: 96px; height: 96px; flex-shrink: 0;
+  border: 1px solid var(--line); border-radius: 8px; background: #fff;
+}
+.tip-inline { margin: 0; flex: 1; min-width: 0; line-height: 1.65; }
+/* 提示「直链里带提取码明文」——用警示色而不是灰色，这句是提醒不是说明 */
+.warn-tip { color: #b45309; }
+</style>

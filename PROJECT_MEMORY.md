@@ -823,6 +823,44 @@
 - 推送时绕过了一次分支保护（见上「收工状态」）
 - 后端测试只有 1 个测试类，覆盖很薄——真要改核心逻辑得自己补
 
+## 2026-11-30｜文档库阅读页（四条需求之二）
+
+### 主题
+
+网盘里的 `文档库/` 以前只能下载，现在有了只读阅读页：左栏递归目录树、右栏渲染正文、面包屑、页内目录、文档间互相跳转。提交 `c54216c`。
+
+### 关键决定（他定的，带日期）
+
+- **2026-11-29 定**：文档嵌套只做只读阅读页，不挂 VitePress 静态站（否则同一篇文档两份真源，改一次要重新构建）。
+- **正文不复用自建接口**，直接走已有的 `GET /api/v1/files/{id}/preview` —— 那边已经处理了 PREVIEW 权限、Range、MIME 白名单。
+- **iframe 一律域名白名单还原**（`music.163.com` / `open.spotify.com` / `player.bilibili.com` / `www.youtube.com` / `player.vimeo.com`），只取 `src` 重拼自己的标签，不反序列化原始 HTML。文档来自用户上传，放开任意 iframe 等于允许嵌钓鱼页。
+- **`layout: home` 的 VitePress 首页单独渲染**成 hero + 特性卡片，其余文档剥掉 frontmatter 照常渲染。
+
+### 踩的坑 / 发现
+
+- **`\r\r\n`**：`index.md` 行尾是双回车（Windows 换行 + 搬运时又加一层），`\r?\n` 写正则会留下多余 `\r`，整条 frontmatter 匹配不上，表现为「首页渲染成一片空白」。归一化必须用 `\r+\n → \n`。
+- **`new RegExp(..., 'm')` 里的 `$` 会匹配行尾**，拿它当「块结束」的 lookahead 会让块在第一个子行就断 —— hero 只取到 `name` 一行。改成按缩进扫描（顶格行 = 下一个顶层键）。
+- **转义后的 `&` 变成 `&amp;`**，`src="…?a=1&b=2"` 用 `[^&]*` 匹配会在实体处截断、整条 iframe 匹配失败，表现为「白名单看着写对了但一个都没还原」。取值前先把那一小段属性串反解。
+- **`.dockerignore` 排除 `backend/target` 和 `frontend/dist`**，所以 `docker build -f Dockerfile.quick .` 在仓库根必然报 `"/frontend/dist": not found`。改走 scratch 目录当构建上下文。
+- **`docker build` 成功 ≠ 镜像更新**，且 **`up` 必须单独一条命令**（串在 `&&` 后面容易看到 build 输出就以为上了）。核对方式：`docker run --rm --entrypoint sh <image> -c 'ls /app/web/assets | grep Docs'` 看 chunk 名对不对。
+- **Docker Desktop 会自己消失**（本机实测：容器集体 Exited 5 小时前，`docker info` 直接连不上 daemon）。恢复：`cmd //c start "" "C:\Program Files\Docker\Docker\Docker Desktop.exe"` 然后轮询 `docker ps`（本次 12×8s 就绪）。容器不会自动起来，得再 `up -d`。
+- **目录树里目录排在文件前**（`2.4-玩家指南` 是目录，所以排在 `2.0~2.3` 那几个文件前面）—— 和文件列表口径一致，不是排序 bug，别照着「2.4 在 2.0 前面」去改。
+
+### 已完成（可查证的）
+
+- `DocTreeService.java`：一条递归 CTE 取整棵子树，权限用 `effectiveBatch` 一次批量判；`docRootOf` 往下搜 3 层找「文档库」。
+- `DocController.java`：`GET /api/v1/docs/tree?rootId=`，不传 rootId 时自己找文档库根。
+- `frontend/src/markdown.js`：自写渲染器，「先全量转义、再往上贴标签」；支持标题锚点、表格、围栏代码、`::: tip/warning` 容器、列表、引用、图片、站内链接。
+- `frontend/src/pages/Docs.vue`：两栏 `260px 724px`、骨架屏、空态引导、`38 篇` 计数。
+- `frontend/.selfcheck/render.test.mjs`：26 项断言全过（跑法 `node .selfcheck/render.test.mjs`）。
+- 实测：目录树 4 个一级目录、17 篇可见（深层空目录收起）；点 `2.0-北冥26.1.2生存服游玩指南.md` → 5 个表格 39 行、5 个代码块；点文档内「下载加速指南」→ 正确跳到 1.6；点 `index.md` → hero「北冥·群组服」+ 2 按钮 + 4 张特性卡片（2×2）。
+
+### 待办 / 下一步
+
+- **仓库里有三个未跟踪的临时构建文件**：`Dockerfile.m2`、`Dockerfile.quick`、`m2-settings.xml`。它们只用于「宿主编译 + scratch 组装镜像」（绕开容器内 Maven 的 TLS 握手失败），**不建议进公开仓库**（`m2-settings.xml` 指向本机 `host.docker.internal:5460`）。若哪天容器内 Maven 修好了就删掉。
+- 文档里的图片全部 404（`md-img-missing` 占位）：`/img/*.webp` 这些实体从来没同步进网盘，只有 md 过来了。要补齐得单独搬一遍图片目录。
+- 需求③「创建链接」、需求④「挂 OneDrive」还没动。
+
 ## 待办 / 下一步（README「还没做」同步过来的，2026-11-29 更新）
 
 1. 分享转存（把别人分享的文件存到我网盘，按 sha256 建引用、**独立计引用数**，否则转存方删了/原 owner 也删了会误判孤儿）

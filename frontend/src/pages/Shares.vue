@@ -23,6 +23,10 @@
         <div v-for="s in list" :key="s.id" class="row card"
              @contextmenu.prevent.stop="ctx = { items: rowItems(s), x: $event.clientX, y: $event.clientY }">
           <div class="row-main">
+            <div class="row-title">
+              {{ s.nodeName || '（已删除）' }}
+              <span class="row-kind">{{ s.nodeKind === 'dir' ? '文件夹' : '文件' }}</span>
+            </div>
             <div class="row-link">/s/{{ s.id }}</div>
             <div class="row-meta muted">
               <span v-if="s.hasPassword">🔒 有提取码</span>
@@ -34,12 +38,49 @@
           </div>
           <div class="row-ops">
             <button class="btn btn-sm" @click="copyLink(s)">复制</button>
+            <button class="btn btn-sm" @click="showQr(s)">二维码</button>
             <button class="btn btn-sm btn-danger" @click="revoke(s)">取消分享</button>
           </div>
         </div>
       </div>
 
       <CtxMenu :menu="ctx" @close="ctx = null" />
+
+      <!-- 二维码弹层：扫一下就能把链接带走，比复制粘贴给手机省一步 -->
+      <div v-if="qrBox" class="mask" @click.self="qrBox = null">
+        <div class="modal">
+          <h3>{{ qrBox.title }}</h3>
+          <div class="qr-body">
+            <div class="qr-frame">
+              <img v-if="qrBox.img" :src="qrBox.img" alt="分享二维码" />
+              <div v-else class="qr-wait">生成中…</div>
+            </div>
+            <div class="qr-side">
+              <div class="qr-line">
+                <span class="qr-tag">分享页</span>
+                <input class="input" :value="qrBox.page" readonly @focus="$event.target.select()" />
+                <button class="btn btn-sm" @click="copy(qrBox.page)">复制</button>
+              </div>
+              <div v-if="qrBox.direct" class="qr-line">
+                <span class="qr-tag">直链</span>
+                <input class="input" :value="qrDirectLink" readonly @focus="$event.target.select()" />
+                <button class="btn btn-sm" @click="copy(qrDirectLink)">复制</button>
+              </div>
+              <div v-if="qrBox.direct && qrBox.hasPassword" class="qr-pwd">
+                <span class="qr-tag">提取码</span>
+                <input class="input" v-model="qrBox.pwd" placeholder="填了才拼进直链" />
+              </div>
+              <p class="muted qr-hint">
+                扫码打开分享页；直链可以原样粘进多线程下载器。<template v-if="qrBox.hasPassword">
+                这条分享带提取码，填在上面的框里就会拼成能直接下载的地址 —— 代价是提取码跟着链接走了，只发给可信的人。</template>
+              </p>
+            </div>
+          </div>
+          <div class="modal-foot">
+            <button class="btn" @click="qrBox = null">关闭</button>
+          </div>
+        </div>
+      </div>
 
       <transition name="toast">
         <div v-if="toast" class="toast" :class="toast.kind">{{ toast.text }}</div>
@@ -48,14 +89,31 @@
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { api } from '../api.js'
 import CtxMenu from '../components/CtxMenu.vue'
+import { qrDataUrl, directLink } from '../lib/qr.js'
 
 const list = ref([])
 const loading = ref(false)
 const me = ref(null)
 const ctx = ref(null)
+/* 二维码弹层：{ title, page, direct, img, pwd, hasPassword }。
+   打开时才现算，不预先批量生成 */
+const qrBox = ref(null)
+
+/**
+ * 弹层里那条「能直接用的」直链。
+ *
+ * 库里只存提取码的哈希，拿不回明文，所以「我的分享」页默认只能给裸链接。
+ * 让用户在弹层里自己填一次提取码，就地拼成可直接下载的地址 —— 这是唯一
+ * 不把密码落库、又真的能用的做法。
+ */
+const qrDirectLink = computed(() => {
+  const b = qrBox.value
+  if (!b || !b.direct) return ''
+  return b.pwd ? `${b.direct}?password=${encodeURIComponent(b.pwd)}` : b.direct
+})
 
 /* ---- 右键菜单条目 ----
    条目就是「这一行已有的按钮」换个入口：复制 / 取消分享。
@@ -63,6 +121,8 @@ const ctx = ref(null)
 function rowItems(s) {
   return [
     { label: '复制链接', run: () => copyLink(s) },
+    { label: '复制直链', run: () => copyDirect(s), off: s.nodeKind === 'dir' },
+    { label: '二维码', run: () => showQr(s) },
     { label: '打开分享页', run: () => window.open(`/s/${s.id}`, '_blank') },
     '-',
     { label: '取消分享', danger: true, run: () => revoke(s) },
@@ -96,8 +156,43 @@ async function loadMe() {
   try { me.value = await api.me() } catch (e) {}
 }
 
+function copy(txt) {
+  if (!txt) return
+  navigator.clipboard.writeText(txt).then(() => showToast('已复制'))
+}
+
 function copyLink(s) {
   navigator.clipboard.writeText(`${location.origin}/s/${s.id}`).then(() => showToast('已复制'))
+}
+
+/**
+ * 复制直链（可以直接粘进多线程下载器）。
+ *
+ * 这里拿不到提取码明文（库里只存哈希），所以带密码的分享只能复制出裸链接，
+ * 提示用户自己补 `?password=提取码` —— 比悄悄给一条用不了的链接诚实。
+ */
+function copyDirect(s) {
+  const d = directLink(s, s.nodeKind, '')
+  if (!d) {
+    showToast('文件夹没有直链，对方打开分享页后自己挑', 'err')
+    return
+  }
+  navigator.clipboard.writeText(d).then(() =>
+    showToast(s.hasPassword ? '已复制直链，还需在末尾补 ?password=提取码' : '已复制直链'))
+}
+
+/** 打开二维码弹层。二维码只编码分享页 —— 扫码的人先看到「这是什么」再决定下不下。 */
+async function showQr(s) {
+  const page = `${location.origin}/s/${s.id}`
+  qrBox.value = {
+    title: s.nodeName || s.id,
+    page,
+    direct: directLink(s, s.nodeKind, ''),
+    hasPassword: !!s.hasPassword,
+    pwd: '',
+    img: '',
+  }
+  try { qrBox.value.img = await qrDataUrl(page) } catch (e) { /* 生成失败就让图片留空，链接还能手动复制 */ }
 }
 
 async function revoke(s) {
@@ -148,7 +243,45 @@ onMounted(() => {
 .row-main { flex: 1; min-width: 0; }
 .row-link { font-size: 14px; font-weight: 600; font-family: ui-monospace, monospace; }
 .row-meta { font-size: 12.5px; margin-top: 6px; display: flex; gap: 6px; flex-wrap: wrap; }
+.row-title { font-size: 14.5px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+/* 「文件 / 文件夹」小标签：目录没有直链、二维码只编码分享页，
+   这些差异都建立在这一眼可辨的类型上，所以标出来而不是靠用户猜 */
+.row-kind {
+  font-size: 11.5px; font-weight: 500; color: var(--ink-2, #6b7280);
+  border: 1px solid var(--line, #e5e7eb); border-radius: 4px; padding: 1px 6px;
+}
 .row-ops { display: flex; gap: 6px; }
+
+/* ---- 二维码弹层 ----
+   和 Home.vue 的弹窗同观感（遮罩 + 居中卡片）。两个页面各自 scoped 一份，
+   没有抽成全局组件：样式不到 40 行，抽出去反而多一层间接。 */
+.mask {
+  position: fixed; inset: 0; z-index: 1500; background: rgba(16, 20, 32, .42);
+  display: flex; align-items: center; justify-content: center; padding: 24px;
+}
+.modal {
+  width: 600px; max-width: 100%; max-height: 88vh; overflow: auto;
+  background: #fff; border-radius: 14px; padding: 22px 24px 18px;
+  box-shadow: 0 24px 64px rgba(16, 20, 40, .28);
+}
+.modal h3 { margin: 0 0 16px; font-size: 17px; font-weight: 650; word-break: break-all; }
+.qr-body { display: flex; gap: 18px; align-items: flex-start; }
+.qr-frame {
+  width: 168px; height: 168px; flex-shrink: 0; padding: 6px;
+  border: 1px solid var(--line, #e5e7eb); border-radius: 10px; background: #fff;
+  display: flex; align-items: center; justify-content: center;
+}
+.qr-frame img { width: 100%; height: 100%; display: block; }
+/* 二维码还没生成出来时占住同样大小的框，弹窗不会先矮后高抖一下 */
+.qr-wait { font-size: 12.5px; color: var(--ink-2, #6b7280); }
+.qr-side { flex: 1; min-width: 0; }
+.qr-line { display: flex; gap: 6px; align-items: center; }
+.qr-line + .qr-line { margin-top: 8px; }
+/* 提取码行和链接行同形，只是输入框可编辑 —— 视觉上仍然是「一行标签 + 一个框」 */
+.qr-pwd { display: flex; gap: 6px; align-items: center; margin-top: 8px; }
+.qr-tag { flex: 0 0 42px; font-size: 12.5px; color: var(--ink-2, #6b7280); }
+.qr-hint { font-size: 12.5px; margin: 10px 0 0; line-height: 1.6; }
+.modal-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
 
 /* ---- 骨架屏 ----
    用和真实行完全相同的盒模型（同样的 padding / gap / 高度），
