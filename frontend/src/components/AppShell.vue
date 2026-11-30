@@ -238,6 +238,7 @@ onMounted(async () => {
 function contentKeyOf(r) {
   if (r.path === '/shares') return 'shares'
   if (r.path === '/downloader') return 'downloader'
+  if (r.path === '/docs') return 'docs'
   if (r.path === '/storage') return 'storage'
   if (r.path === '/profile') return 'profile'
   if (r.path === '/settings') return 'settings'
@@ -260,6 +261,8 @@ const navs = [
     path: 'M10 13a5 5 0 0 0 7.5.5l2-2a5 5 0 0 0-7-7l-1 1M14 11a5 5 0 0 0-7.5-.5l-2 2a5 5 0 0 0 7 7l1-1' },
   { key: 'downloader', label: '专属下载器', to: '/downloader',
     path: 'M12 4v11m0 0l-4-4m4 4l4-4M4 19h16' },
+  { key: 'docs', label: '文档库', to: '/docs',
+    path: 'M5 4a2 2 0 0 1 2-2h7l4 4v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4zM14 2v4h4M9 12h6M9 16h4' },
   { key: 'trash', label: '回收站', to: null,
     path: 'M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M10 11v6M14 11v6' },
 ]
@@ -306,6 +309,7 @@ const curActive = computed(() => {
   if (props.active) return props.active
   if (route.path === '/shares') return 'shares'
   if (route.path === '/downloader') return 'downloader'
+  if (route.path === '/docs') return 'docs'
   // 个人页 / 存储页不属于左侧四项，保持全都未选中 ——
   // 否则停在「个人信息」却高亮「我的文件」，位置反馈是错的。
   if (route.path === '/profile' || route.path === '/storage') return ''

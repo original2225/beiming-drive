@@ -139,6 +139,7 @@ export const api = {
     request('/remote/jobs', { method: 'POST', body: { url, filename, targetParentId, workers } }),
   remoteJobs: () => request('/remote/jobs'),
   remoteQueue: () => request('/remote/queue'),
+  docTree: (rootId) => request('/docs/tree' + (rootId ? '?rootId=' + rootId : '')),
   cancelRemote: (id) => request(`/remote/jobs/${id}/cancel`, { method: 'POST' }),
   deleteRemote: (id) => request(`/remote/jobs/${id}`, { method: 'DELETE' }),
 

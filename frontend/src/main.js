@@ -22,6 +22,7 @@ const router = createRouter({
     { path: '/', component: Home },
     { path: '/shares', component: Shares },
     { path: '/downloader', component: Downloader },
+    { path: '/docs', component: () => import('./pages/Docs.vue') },
     { path: '/storage', component: Storage },
     { path: '/profile', component: Profile },
     { path: '/settings', component: Settings },
