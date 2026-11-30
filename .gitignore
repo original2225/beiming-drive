@@ -28,3 +28,10 @@ cache/*
 !cache/rail_tpl.txt
 # 备份产物不入库（含数据库导出与文件实体）
 backups/
+
+# 本机构建临时文件：容器内直连 maven 中央库会被 TLS 掐断（handshake terminated），
+# 这三个是绕道宿主 m2 仓库用的，文件头都注明「不进仓库」。加进来免得每次
+# git status 都跳三个未跟踪项，误以为有东西没提交。
+Dockerfile.m2
+Dockerfile.quick
+m2-settings.xml
