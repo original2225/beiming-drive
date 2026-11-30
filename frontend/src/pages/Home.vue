@@ -10,6 +10,8 @@
              挂在这里之后，行内右键仍然优先（.row 自己有 .prevent.stop）。 -->
         <div class="content" :class="{ 'intro-main': entering }"
              @contextmenu.prevent="openCtx(null, $event)">
+      <!-- 框选矩形：position: fixed，画在视口坐标里，pointer-events 关掉免得挡住 hit-test -->
+      <div v-if="marquee" class="marquee" :style="marqueeStyle"></div>
       <header class="topbar">
         <div class="crumbs">
           <template v-if="view === 'files'">
@@ -91,6 +93,7 @@
       </div>
 
       <div v-else class="list" :class="{ 'trash-view': view === 'trash' }"
+           ref="listEl" @mousedown="onListMouseDown" @click.self="onListBlankClick"
            @contextmenu.self.prevent="openCtx(null, $event)">
         <!-- 批量操作条：只在有选中时出现，不占常态空间。
              钉在列表上方（sticky），滚动列表时它跟着走 —— 勾了一屏文件后
@@ -212,6 +215,17 @@
             </template>
           </div>
         </div>
+      </div>
+
+      <!-- 底部状态栏：桌面端网盘的标配。夸克/资源管理器都有这一条，
+           选了一屏文件之后「选了几个、多大」得能一眼看到，不用自己数。 -->
+      <div v-if="view !== 'trash' && items.length" class="status-bar">
+        <span class="sb-item">共 {{ items.length }} 项</span>
+        <span v-if="picked.size" class="sb-item sb-sel">
+          已选 {{ picked.size }} 项<template v-if="pickedSizeText"> · {{ pickedSizeText }}</template>
+        </span>
+        <span class="sb-spacer"></span>
+        <span class="sb-tip muted">空白处拖动可框选</span>
       </div>
 
       <div v-if="uploads.length" class="uploads">
@@ -598,9 +612,93 @@ function togglePickAll() {
 
 function clearPick() { picked.value = new Set() }
 
+/* ---------------- 框选（拖矩形选文件） ----------------
+   夸克 / 资源管理器那种：在列表空白处按下拖动，划过的行全选中。
+   几个必须踩对的点：
+   1) 起手必须在空白处。落在 .row 里就不接管 —— 否则想拖蓝一段文件名，
+      结果变成选中一堆文件，两个需求打架。
+   2) mousedown 里 preventDefault，拖动期间 body 加 user-select: none。
+      不加的话浏览器会把整页文字选中，松手后页面上一片蓝。
+   3) 矩形用 position: fixed 画在**视口坐标**里：行的 getBoundingClientRect()
+      也是视口坐标，两边同一套坐标系，滚动偏移不用算。
+   4) 选中结果 = 划过的行；按住 Ctrl/Shift 起手时在原有选中上叠加。
+   5) 松手后浏览器还会补一个 click，落在某行上会把刚框中的那行 toggle 掉 ——
+      用 mqMoved 标记吞掉这一次点击。 */
+const listEl = ref(null)
+const marquee = ref(null)        // { x, y, w, h }，视口坐标
+let mqState = null
+let mqMoved = false
+
+const marqueeStyle = computed(() => {
+  const m = marquee.value
+  if (!m) return {}
+  return { left: m.x + 'px', top: m.y + 'px', width: m.w + 'px', height: m.h + 'px' }
+})
+
+function onListMouseDown(e) {
+  if (e.button !== 0 || view.value === 'trash') return
+  if (e.target.closest('.row')) return
+  if (e.target.closest('button, input, a, select, .pick-bar, .thead')) return
+  mqState = {
+    x0: e.clientX, y0: e.clientY,
+    base: new Set(picked.value),
+    additive: e.ctrlKey || e.metaKey || e.shiftKey,
+  }
+  mqMoved = false
+  marquee.value = { x: e.clientX, y: e.clientY, w: 0, h: 0 }
+  document.addEventListener('mousemove', onListMouseMove)
+  document.addEventListener('mouseup', onListMouseUp)
+  document.body.classList.add('mq-dragging')
+  e.preventDefault()
+}
+
+function onListMouseMove(e) {
+  if (!mqState) return
+  const x1 = Math.min(mqState.x0, e.clientX)
+  const y1 = Math.min(mqState.y0, e.clientY)
+  const x2 = Math.max(mqState.x0, e.clientX)
+  const y2 = Math.max(mqState.y0, e.clientY)
+  if (Math.abs(e.clientX - mqState.x0) > 3 || Math.abs(e.clientY - mqState.y0) > 3) mqMoved = true
+  marquee.value = { x: x1, y: y1, w: x2 - x1, h: y2 - y1 }
+
+  const next = new Set(mqState.additive ? mqState.base : [])
+  for (const el of (listEl.value ? listEl.value.querySelectorAll('.row') : [])) {
+    const b = el.getBoundingClientRect()
+    if (b.left < x2 && b.right > x1 && b.top < y2 && b.bottom > y1) {
+      const id = Number(el.dataset.nodeId)
+      if (!Number.isNaN(id)) next.add(id)
+    }
+  }
+  picked.value = next
+}
+
+function onListMouseUp() {
+  document.removeEventListener('mousemove', onListMouseMove)
+  document.removeEventListener('mouseup', onListMouseUp)
+  document.body.classList.remove('mq-dragging')
+  marquee.value = null
+  mqState = null
+}
+
+/// 点空白处 = 取消选择（资源管理器的默认预期）。
+/// 框选松手后那一下 click 要放过，否则刚框中的会被清掉。
+function onListBlankClick() {
+  if (mqMoved) { mqMoved = false; return }
+  if (picked.value.size) clearPick()
+}
+
+
 /// 当前选中的节点对象，按列表顺序返回（批量操作要按原顺序处理）
 const pickedNodes = computed(() =>
   pickableItems.value.filter(i => picked.value.has(i.id)))
+
+/// 已选文件的总大小（文件夹不计，因为列表里本来就不显示目录大小）
+const pickedSizeText = computed(() => {
+  const total = pickedNodes.value
+    .filter(n => n.kind === 'file')
+    .reduce((s, n) => s + (n.size || 0), 0)
+  return total > 0 ? sizeText(total) : ''
+})
 const uploads = ref([])
 // 右侧竖栏是否展开（默认收起：顶部头像、底部放大镜）
 const railOpen = ref(false)
@@ -914,6 +1012,8 @@ function open(node) {
 }
 
 function onItemClick(it) {
+  // 框选松手那一下的补发 click：不吃掉的话刚框中的行会被 toggle 掉
+  if (mqMoved) { mqMoved = false; return }
   if (menuFor.value) { menuFor.value = null; return }
   // 有选中项时，点行 = 继续勾选/取消，不再触发进目录。
   // 否则「全选之后想取消一个」会变成「进了那个文件夹」，很恼人。
@@ -2216,6 +2316,29 @@ onUnmounted(() => {
   font-family: ui-monospace, "Cascadia Code", Consolas, monospace; color: var(--ink);
 }
 .pv-unsupported { padding: 40px; font-size: 14px; }
+
+/* 框选矩形。fixed + 视口坐标，跟手的是一整块，不做滚动补偿。
+   颜色用淡墨而不是蓝 —— 和这套水墨主题一个调子，纯色块会显得很「浏览器默认」。 */
+/* 底部状态栏：贴住内容区底边，不参与滚动 —— 滚到列表中间也知道选了几个 */
+.status-bar {
+  display: flex; align-items: center; gap: 14px;
+  margin-top: 10px; padding: 8px 12px;
+  border-top: 1px solid var(--border, rgba(128,128,128,.16));
+  font-size: 12.5px; color: var(--ink-3, #6b7280);
+}
+.sb-item { white-space: nowrap; }
+.sb-sel { color: var(--ink, #1f2430); font-weight: 600; }
+.sb-spacer { flex: 1; }
+.sb-tip { font-size: 12px; opacity: .7; }
+
+.marquee {
+  position: fixed; z-index: 60; pointer-events: none;
+  border: 1px solid rgba(31, 36, 48, .45);
+  background: rgba(31, 36, 48, .07);
+  border-radius: 2px;
+}
+:global(body.mq-dragging) { user-select: none; -webkit-user-select: none; }
+:global(body.mq-dragging) * { cursor: default !important; }
 
 .empty, .empty-plain { flex: 1; display: grid; place-content: center;
                         text-align: center; color: var(--ink-3); font-size: 14px; gap: 8px; }

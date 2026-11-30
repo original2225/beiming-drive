@@ -413,4 +413,92 @@ onMounted(async () => {
 .toc-l4, .toc-l5, .toc-l6 { padding-left: 30px; }
 
 .sk-line { height: 12px; border-radius: 4px; background: var(--border, rgba(128,128,128,.2)); margin: 9px 10px; }
+
+</style>
+
+<!-- 2026-11-30 精致化：上面那套是「能用」，这一块是「愿意在里面读」。
+     只覆盖排版与留白，不碰全局主题 token，所以换主题时不用改这里。 -->
+<style scoped>
+.docs-page { padding-top: 26px; }
+.docs-page > h2 { font-size: 19px; letter-spacing: .6px; margin: 0 0 6px; }
+.docs-page > .sub { margin: 0 0 18px; font-size: 12.8px; }
+
+.docs-body { gap: 20px; grid-template-columns: minmax(224px, 272px) minmax(0, 1fr); }
+
+/* 左栏：粘住。长文往下滚时目录不动，这是阅读页最该有的一条 */
+.docs-side {
+  position: sticky; top: 10px;
+  max-height: calc(100vh - 130px);
+  padding: 6px 6px 14px;
+  box-shadow: 0 1px 3px rgba(31, 36, 48, .05);
+}
+.side-head { padding: 9px 12px 10px; margin-bottom: 4px; }
+.side-title { font-size: 14px; letter-spacing: .3px; }
+.side-count { font-size: 11.5px; }
+.node-row { padding: 6px 10px; border-radius: 7px; font-size: 13px; transition: background .12s ease; }
+.node-row.is-doc.on { position: relative; }
+/* 选中项左侧一条墨线：比整块底色安静，翻目录时不刺眼 */
+.node-row.is-doc.on::before {
+  content: ''; position: absolute; left: 1px; top: 50%; transform: translateY(-50%);
+  width: 2px; height: 15px; border-radius: 2px; background: currentColor; opacity: .5;
+}
+
+/* 正文：限宽 + 大留白。行宽超过 80 个汉字，眼睛回行就找不到位置 */
+.docs-main { padding: 34px 44px 52px; min-height: 420px; }
+.md-body {
+  max-width: 728px; margin: 0 auto;
+  font-size: 15px; line-height: 1.88; letter-spacing: .1px;
+}
+.md-body :deep(h1) { font-size: 25px; line-height: 1.35; margin: 2px 0 18px; letter-spacing: .4px; }
+.md-body :deep(h2) { font-size: 18.5px; margin: 34px 0 12px; padding-bottom: 8px; }
+.md-body :deep(h3) { font-size: 16px; margin: 24px 0 8px; }
+.md-body :deep(h2), .md-body :deep(h3) { letter-spacing: .2px; }
+.md-body :deep(.md-p) { margin: 12px 0; }
+.md-body :deep(.md-ul), .md-body :deep(.md-ol) { margin: 12px 0; padding-left: 24px; }
+.md-body :deep(li) { margin: 5px 0; }
+.md-body :deep(li > .md-p) { margin: 4px 0; }
+
+/* 行内代码与代码块：底色比正文淡一档，边框几乎没有，像纸上的铅笔框 */
+.md-body :deep(code) {
+  padding: 1.5px 5px; border-radius: 4px; font-size: .88em;
+  background: rgba(31, 36, 48, .055);
+}
+.md-body :deep(.md-pre) {
+  margin: 16px 0; padding: 14px 16px; border-radius: 9px;
+  background: rgba(31, 36, 48, .045);
+  overflow-x: auto; line-height: 1.7;
+}
+.md-body :deep(.md-pre code) { background: none; padding: 0; font-size: 12.8px; }
+
+.md-body :deep(.md-quote) {
+  margin: 16px 0; padding: 10px 16px; border-radius: 0 6px 6px 0;
+  border-left: 3px solid rgba(31, 36, 48, .22);
+  background: rgba(31, 36, 48, .035);
+  color: inherit; opacity: .92;
+}
+.md-body :deep(table) {
+  width: 100%; margin: 18px 0; border-collapse: collapse; font-size: 13.5px;
+}
+.md-body :deep(th), .md-body :deep(td) {
+  padding: 8px 12px; border-bottom: 1px solid var(--border, rgba(128,128,128,.2));
+  text-align: left; vertical-align: top;
+}
+.md-body :deep(th) { font-weight: 600; background: rgba(31, 36, 48, .035); }
+.md-body :deep(tr:last-child td) { border-bottom: none; }
+.md-body :deep(img) { max-width: 100%; border-radius: 8px; margin: 14px 0; }
+.md-body :deep(hr) {
+  margin: 30px 0; border: none; height: 1px;
+  background: var(--border, rgba(128,128,128,.22));
+}
+.md-body :deep(a) { text-underline-offset: 3px; }
+
+/* 本页目录：贴在正文上沿，字小一档，不抢戏 */
+.toc { margin: 0 0 20px; padding: 10px 14px; font-size: 12.5px; }
+
+@media (max-width: 780px) {
+  .docs-side { position: static; max-height: none; }
+  .docs-main { padding: 22px 18px 32px; }
+  .md-body { font-size: 14.6px; }
+}
+
 </style>
