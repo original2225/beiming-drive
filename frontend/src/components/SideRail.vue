@@ -159,6 +159,7 @@
 import { ref, computed, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, getToken, setToken } from '../api.js'
+import { prepareAvatar } from '../lib/image.js'
 
 const emit = defineEmits(['search'])
 const router = useRouter()
@@ -362,11 +363,15 @@ const avatarUrl = computed(() => {
 function pickAvatar() { avatarInput.value?.click() }
 
 async function onAvatarPicked(e) {
-  const file = e.target.files?.[0]
+  let file = e.target.files?.[0]
   e.target.value = ''
   if (!file) return
-  if (file.size > 1024 * 1024) { showToast('图片不能超过 1 MB'); return }
-  if (!/^image\/(png|jpeg|webp|gif)$/.test(file.type)) { showToast('只支持 PNG / JPEG / WebP / GIF'); return }
+  try {
+    file = await prepareAvatar(file)   // 大图先缩到 512px 的 WebP，手机照片也能传
+  } catch (err) {
+    showToast(err?.message || '这张图片用不了')
+    return
+  }
   avatarBusy.value = true
   try {
     const fd = new FormData()

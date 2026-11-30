@@ -175,6 +175,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, getToken, setToken } from '../api.js'
+import { prepareAvatar } from '../lib/image.js'
 
 const router = useRouter()
 const me = ref(null)
@@ -253,11 +254,16 @@ function syncAvatar() {
 function pickAvatar() { avatarInput.value?.click() }
 
 async function onAvatarPicked(e) {
-  const file = e.target.files?.[0]
+  const picked = e.target.files?.[0]
   e.target.value = ''            // 允许重选同一个文件
-  if (!file) return
-  if (file.size > 1024 * 1024) { flash('图片不能超过 1 MB'); return }
-  if (!/^image\/(png|jpeg|webp|gif)$/.test(file.type)) { flash('只支持 PNG / JPEG / WebP / GIF'); return }
+  if (!picked) return
+  let file
+  try {
+    file = await prepareAvatar(picked)   // 大图先缩到 512px 的 WebP，手机照片也能传
+  } catch (err) {
+    flash(err?.message || '这张图片用不了')
+    return
+  }
 
   avatarBusy.value = true
   try {
