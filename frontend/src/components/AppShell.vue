@@ -960,7 +960,11 @@ const tipStyle = computed(() => ({
 
 /* 2026-12-01 花蝉：图标贴着左边缘显得挤，往中间挪一点。
    只动展开态这几项，收起态的小图标本身居中，不用改。 */
-.side-nav .nav-item { padding-left: 17px; }
+.side-nav .nav-item { padding-left: 22px; padding-right: 12px; }
+/* 收起态（只剩图标）时图标要真正居中：靠 grid 居中，不靠 padding 猜 */
+.side-nav.is-mini .nav-item, .side-nav.is-collapsed .nav-item {
+  padding-left: 0; padding-right: 0; justify-content: center;
+}
 
 /* 2026-12-01：全站悬停反馈。
    花蝉的要求是「把鼠标挪动到各个地方都有对应的交互」，
