@@ -87,57 +87,21 @@
         </div>
       </div>
 
-      <!-- 分类视图（图片/视频/音乐/压缩包）：按所在文件夹分组的卡片墙。
-           和表格是两个视图，所以单独一块，插在原 v-if 链前面不会打断它。 -->
-      <div v-if="typeView" class="type-groups">
-        <div v-if="loading" class="tg-loading">加载中…</div>
-        <div v-else-if="!typeGroups.length" class="empty">
-          <div class="empty-icon">{{ TYPE_EMOJI[typeView] || '📂' }}</div>
-          <p>这一类里还没有文件</p>
-        </div>
-        <section v-for="g in typeGroups" :key="g.key" class="tg-sec">
-          <header class="tg-sec-head">
-            <svg class="folder-ic" viewBox="0 0 40 34" aria-hidden="true">
-              <path class="folder-back" d="M2 8a3 3 0 0 1 3-3h9l3.2 3H35a3 3 0 0 1 3 3v16a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3V8z"
-                    :style="{ fill: folderMeta(g.label).soft }" />
-              <path class="folder-front" d="M2 13a3 3 0 0 1 3-3h30a3 3 0 0 1 3 3v14a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3V13z"
-                    :style="{ fill: folderMeta(g.label).tint }" />
-              <text class="folder-seal" x="20" y="26" text-anchor="middle">{{ folderMeta(g.label).seal }}</text>
-            </svg>
-            <span class="tg-sec-name">{{ g.label || '根目录' }}</span>
-            <span class="tg-sec-count">{{ g.items.length }} 项</span>
-          </header>
-          <div class="tg-cards">
-            <article v-for="it in g.items" :key="it.id" class="tg-card" @click="onItemClick(it)"
-                     :title="it.name">
-              <div class="tg-thumb">
-                <img v-if="isImageName(it.name) && !thumbFailed[it.id]" :src="thumbUrl(it.id)"
-                     :alt="it.name" @error="thumbFailed[it.id] = true" />
-                <span v-else class="tg-emoji">{{ fileIcon(it.name) }}</span>
-              </div>
-              <div class="tg-meta">
-                <div class="tg-name">{{ it.name }}</div>
-                <div class="tg-sub">{{ sizeText(it.size) }} · {{ fmtDate(it.updatedAt) }}</div>
-              </div>
-              <a class="tg-dl" :href="downloadUrl(it.id)" :download="it.name" @click.stop
-                 :title="'下载 ' + it.name">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M8 11l4 4 4-4M5 19h14"/></svg>
-              </a>
-            </article>
-          </div>
-        </section>
-      </div>
-
+      <!-- 分类视图（图片/视频/音乐/压缩包）不再另起一套卡片墙：
+           花蝉 2026-12-01 说「应该大体表现的和『我的文件』一样」，
+           所以它直接复用下面那张表，只是数据源换成 /files/by-type，
+           并多一列「所在目录」——同一个组件同一套交互，才不会两边手感不一样。 -->
       <div v-if="loading" class="empty-plain">加载中…</div>
 
       <div v-else-if="items.length === 0" class="empty">
         <div class="empty-icon">{{ view === 'trash' ? '🗑' : '📂' }}</div>
         <p v-if="view === 'trash'">回收站是空的</p>
         <p v-else-if="searching">没有匹配的文件</p>
+        <p v-else-if="typeView">「{{ typeLabel }}」里还没有文件</p>
         <p v-else>这里还空着，上传文件或新建文件夹</p>
       </div>
 
-      <div v-else-if="!typeView" class="list" :class="{ 'trash-view': view === 'trash' }"
+      <div v-else class="list" :class="{ 'trash-view': view === 'trash' }"
            ref="listEl" @mousedown="onListMouseDown" @click.self="onListBlankClick"
            @contextmenu.self.prevent="openCtx(null, $event)">
         <!-- 批量操作条：只在有选中时出现，不占常态空间。
@@ -1038,24 +1002,8 @@ const TYPE_LABEL = { image: '图片', video: '视频', audio: '音乐', doc: '�
 const TYPE_EMOJI = { image: '🖼️', video: '🎬', audio: '🎵', doc: '📄', archive: '🗜️' }
 const typeLabel = computed(() => TYPE_LABEL[typeView.value] || '')
 
-/// 分类视图的分组：按所在目录切段。目录名取 path 的最后一段，
-/// 根目录下直接放的文件归到「根目录」。组按目录名排序，组内按名字排序。
-const typeGroups = computed(() => {
-  const map = new Map()
-  for (const it of items.value) {
-    const dir = parentPathOf(it.path) || ''
-    if (!map.has(dir)) map.set(dir, [])
-    map.get(dir).push(it)
-  }
-  return [...map.entries()]
-    .sort((a, b) => a[0].localeCompare(b[0], 'zh'))
-    .map(([dir, list]) => ({
-      key: dir || '__root__',
-      label: dir.split('/').filter(Boolean).pop() || '根目录',
-      items: list.sort((x, y) => x.name.localeCompare(y.name, 'zh')),
-    }))
-})
-
+/// 分类视图现在是平铺列表，按「所在目录 + 文件名」排：
+/// 同一个文件夹的挨着，读起来才不乱。分组那套已经拆了。
 async function refreshType() {
   loading.value = true
   try {
