@@ -1,3 +1,23 @@
+## 2026-12-01 11:00｜上传链路自检通过，下载被旧网盘鉴权挡住
+
+**上传（新云盘）**：`POST /api/v1/files/upload?parentId=N`，multipart 字段名 `file`。
+实测传 `docs/云盘使用指南.md`（4851 B）→ 200，id=487，mime=text/markdown，
+立刻能在 `?parentId=69` 的列表里看到，`DELETE /files/{id}` 200 进回收站。**这条路是通的。**
+
+**下载（旧网盘 cloudreve）**：匿名只能列目录，下载全部被拦：
+| 试的接口 | 结果 |
+|---|---|
+| `GET /api/v4/file/download/{id}` | 404 |
+| `GET /api/v4/file/content/{id}` | 404 |
+| `POST /api/v4/share/download`（{uri, files:[id]}） | 401 Login required |
+| `GET /api/v4/share/download/{id}` | 404 |
+
+结论：25.41 GB 搬不动不是方法问题，是**缺身份**。要么花蝉给 cloudreve 账号（拿到后
+`POST /api/v4/session/token` → token，再走 `/file/upload` 拿分片地址、裸二进制 POST 分片，流程见知识库那张 Cloudreve V4 API 卡），
+要么他直接在页面上拖文件进新云盘（上传口已验证可用）。
+
+**仍然空的**：分类页（图片/视频/音乐/压缩包）只有 1 个 zip，其余三类 0 项 —— 等都等文件。
+
 ## 2026-12-01 10:50｜二级三级目录也按真实结构建好了
 
 **旧网盘怎么读（关键发现）**：列目录用 **GET** `http://192.168.1.5:5212/api/v4/file?uri=cloudreve://QktY@share/<名字>`，
