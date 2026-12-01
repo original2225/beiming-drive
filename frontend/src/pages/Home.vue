@@ -87,6 +87,47 @@
         </div>
       </div>
 
+      <!-- 分类视图（图片/视频/音乐/压缩包）：按所在文件夹分组的卡片墙。
+           和表格是两个视图，所以单独一块，插在原 v-if 链前面不会打断它。 -->
+      <div v-if="typeView" class="type-groups">
+        <div v-if="loading" class="tg-loading">加载中…</div>
+        <div v-else-if="!typeGroups.length" class="empty">
+          <div class="empty-icon">{{ TYPE_EMOJI[typeView] || '📂' }}</div>
+          <p>这一类里还没有文件</p>
+        </div>
+        <section v-for="g in typeGroups" :key="g.key" class="tg-sec">
+          <header class="tg-sec-head">
+            <svg class="folder-ic" viewBox="0 0 40 34" aria-hidden="true">
+              <path class="folder-back" d="M2 8a3 3 0 0 1 3-3h9l3.2 3H35a3 3 0 0 1 3 3v16a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3V8z"
+                    :style="{ fill: folderMeta(g.label).soft }" />
+              <path class="folder-front" d="M2 13a3 3 0 0 1 3-3h30a3 3 0 0 1 3 3v14a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3V13z"
+                    :style="{ fill: folderMeta(g.label).tint }" />
+              <text class="folder-seal" x="20" y="26" text-anchor="middle">{{ folderMeta(g.label).seal }}</text>
+            </svg>
+            <span class="tg-sec-name">{{ g.label || '根目录' }}</span>
+            <span class="tg-sec-count">{{ g.items.length }} 项</span>
+          </header>
+          <div class="tg-cards">
+            <article v-for="it in g.items" :key="it.id" class="tg-card" @click="onItemClick(it)"
+                     :title="it.name">
+              <div class="tg-thumb">
+                <img v-if="isImageName(it.name) && !thumbFailed[it.id]" :src="thumbUrl(it.id)"
+                     :alt="it.name" @error="thumbFailed[it.id] = true" />
+                <span v-else class="tg-emoji">{{ fileIcon(it.name) }}</span>
+              </div>
+              <div class="tg-meta">
+                <div class="tg-name">{{ it.name }}</div>
+                <div class="tg-sub">{{ sizeText(it.size) }} · {{ fmtDate(it.updatedAt) }}</div>
+              </div>
+              <a class="tg-dl" :href="downloadUrl(it.id)" :download="it.name" @click.stop
+                 :title="'下载 ' + it.name">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M8 11l4 4 4-4M5 19h14"/></svg>
+              </a>
+            </article>
+          </div>
+        </section>
+      </div>
+
       <div v-if="loading" class="empty-plain">加载中…</div>
 
       <div v-else-if="items.length === 0" class="empty">
@@ -96,7 +137,7 @@
         <p v-else>这里还空着，上传文件或新建文件夹</p>
       </div>
 
-      <div v-else class="list" :class="{ 'trash-view': view === 'trash' }"
+      <div v-else-if="!typeView" class="list" :class="{ 'trash-view': view === 'trash' }"
            ref="listEl" @mousedown="onListMouseDown" @click.self="onListBlankClick"
            @contextmenu.self.prevent="openCtx(null, $event)">
         <!-- 批量操作条：只在有选中时出现，不占常态空间。
@@ -975,8 +1016,27 @@ async function loadMe() {
 /// 分类视图（图片/视频/音乐）：来自 ?type=xxx。
 /// 夸克那种左侧分类不是一棵树，而是「我所有文件里属于这一类的」，所以它不看当前目录。
 const typeView = computed(() => String(route.query.type || ''))
-const TYPE_LABEL = { image: '图片', video: '视频', audio: '音乐', doc: '文档' }
+const TYPE_LABEL = { image: '图片', video: '视频', audio: '音乐', doc: '文档', archive: '压缩包' }
+const TYPE_EMOJI = { image: '🖼️', video: '🎬', audio: '🎵', doc: '📄', archive: '🗜️' }
 const typeLabel = computed(() => TYPE_LABEL[typeView.value] || '')
+
+/// 分类视图的分组：按所在目录切段。目录名取 path 的最后一段，
+/// 根目录下直接放的文件归到「根目录」。组按目录名排序，组内按名字排序。
+const typeGroups = computed(() => {
+  const map = new Map()
+  for (const it of items.value) {
+    const dir = parentPathOf(it.path) || ''
+    if (!map.has(dir)) map.set(dir, [])
+    map.get(dir).push(it)
+  }
+  return [...map.entries()]
+    .sort((a, b) => a[0].localeCompare(b[0], 'zh'))
+    .map(([dir, list]) => ({
+      key: dir || '__root__',
+      label: dir.split('/').filter(Boolean).pop() || '根目录',
+      items: list.sort((x, y) => x.name.localeCompare(y.name, 'zh')),
+    }))
+})
 
 async function refreshType() {
   loading.value = true
@@ -2396,6 +2456,52 @@ onUnmounted(() => {
 .row .row-ops { opacity: .55; transition: opacity .14s ease; }
 .row:hover .row-ops { opacity: 1; }
 .row .row-actions button, .row .row-ops button { transition: color .12s ease, background .12s ease; }
+
+/* 分类视图 · 按文件夹分组的卡片墙（2026-12-01）
+   一个文件夹一段，段头是文件夹造型 + 名字 + 数量；下面一排卡片。
+   卡片悬停上浮并露出下载键，和文件列表的手感保持一致。 */
+.type-groups { padding: 4px 22px 28px; }
+.tg-loading { padding: 40px 0; text-align: center; color: var(--muted, #8b93a3); font-size: 13px; }
+.tg-sec { margin-bottom: 26px; }
+.tg-sec-head { display: flex; align-items: center; gap: 9px; padding: 2px 2px 11px; }
+.tg-sec-head .folder-ic { width: 26px; height: 22px; }
+.tg-sec-name { font-size: 13.5px; font-weight: 600; color: inherit; letter-spacing: .2px; }
+.tg-sec-count { font-size: 12px; color: var(--muted, #8b93a3); }
+.tg-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(178px, 1fr)); gap: 12px; }
+.tg-card {
+  position: relative; display: flex; flex-direction: column; gap: 9px;
+  padding: 11px 11px 12px; border: 1px solid var(--border, rgba(31,36,48,.09));
+  border-radius: 10px; background: var(--card, #fff); cursor: pointer;
+  transition: transform .16s ease, box-shadow .16s ease, border-color .16s ease;
+}
+.tg-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--brand, #5b7fb9);
+  box-shadow: 0 6px 18px rgba(31, 36, 48, .1);
+}
+.tg-thumb {
+  height: 86px; border-radius: 7px; overflow: hidden; display: flex;
+  align-items: center; justify-content: center;
+  background: linear-gradient(180deg, rgba(91,127,185,.06), rgba(91,127,185,.02));
+}
+.tg-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.tg-emoji { font-size: 27px; opacity: .85; }
+.tg-meta { min-width: 0; }
+.tg-name {
+  font-size: 12.5px; line-height: 1.45; overflow: hidden;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+}
+.tg-sub { margin-top: 4px; font-size: 11.5px; color: var(--muted, #8b93a3); }
+.tg-dl {
+  position: absolute; right: 8px; top: 8px; width: 26px; height: 26px;
+  display: flex; align-items: center; justify-content: center; border-radius: 7px;
+  background: rgba(255,255,255,.92); color: #4a5468; opacity: 0;
+  transition: opacity .14s ease, background .14s ease, color .14s ease;
+}
+.tg-card:hover .tg-dl { opacity: 1; }
+.tg-dl:hover { background: var(--brand, #5b7fb9); color: #fff; }
+.tg-dl svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8;
+             stroke-linecap: round; stroke-linejoin: round; }
 
 /* 框选矩形。fixed + 视口坐标，跟手的是一整块，不做滚动补偿。
    颜色用淡墨而不是蓝 —— 和这套水墨主题一个调子，纯色块会显得很「浏览器默认」。 */
