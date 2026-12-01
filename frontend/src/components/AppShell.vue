@@ -961,4 +961,27 @@ const tipStyle = computed(() => ({
 /* 2026-12-01 花蝉：图标贴着左边缘显得挤，往中间挪一点。
    只动展开态这几项，收起态的小图标本身居中，不用改。 */
 .side-nav .nav-item { padding-left: 17px; }
+
+/* 2026-12-01：全站悬停反馈。
+   花蝉的要求是「把鼠标挪动到各个地方都有对应的交互」，
+   所以侧栏、工具条、存储条、头像都补上过渡，不做花哨动效，只让手有回应。 */
+.side-nav .nav-item {
+  transition: background .15s ease, color .15s ease, padding-left .15s ease;
+  border-radius: 8px;
+}
+.side-nav .nav-item:hover { background: rgba(91, 127, 185, .08); }
+.side-nav .nav-item:hover svg, .side-nav .nav-item:hover i { transform: scale(1.06); }
+.side-nav .nav-item svg, .side-nav .nav-item i { transition: transform .15s ease; }
+.side-nav .nav-item.is-active { font-weight: 600; }
+
+/* 存储条：悬停时整条亮一点，点击区域也给手型 */
+.storage-bar, .side-storage, .battery { transition: filter .15s ease; }
+.storage-bar:hover, .side-storage:hover, .battery:hover { filter: brightness(1.08); cursor: pointer; }
+
+/* 工具条按钮 / 头像 / 面包屑 */
+.toolbar button, .top-actions button, .btn, .avatar-box, .crumb a {
+  transition: background .14s ease, color .14s ease, transform .14s ease, opacity .14s ease;
+}
+.toolbar button:hover, .top-actions button:hover, .btn:hover { transform: translateY(-1px); }
+.crumb a:hover { text-decoration: underline; text-underline-offset: 3px; }
 </style>
