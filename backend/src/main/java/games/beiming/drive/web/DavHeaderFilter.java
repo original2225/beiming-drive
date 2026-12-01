@@ -25,7 +25,9 @@ public class DavHeaderFilter extends OncePerRequestFilter {
     protected void doFilterInternal(HttpServletRequest req, HttpServletResponse res, FilterChain chain)
             throws ServletException, IOException {
         if (req.getRequestURI() != null && req.getRequestURI().startsWith("/dav/")) {
-            res.setHeader("DAV", "1,2");
+            // 只声明 class 1。写 "1,2" 等于告诉客户端「我支持 LOCK」，
+            // 而写操作是故意不做的，Windows 挂载时会去 LOCK 然后失败。
+            res.setHeader("DAV", "1");
             res.setHeader("MS-Author-Via", "DAV");
         }
         chain.doFilter(req, res);

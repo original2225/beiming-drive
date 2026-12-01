@@ -69,11 +69,16 @@ public class WebDavController {
         // 所以身份由 basic() 自己验完直接挂到请求属性上，再用 optional() 读。
         long uid = currentUser.optional().userId();
 
-        Long nodeId = parseId(req.getRequestURI());
+        String base = basePath(req.getRequestURI());
+        Long nodeId = resolvePath(req.getRequestURI());
+        if (nodeId != null && nodeId == NOT_FOUND) {
+            res.setStatus(404);
+            return;
+        }
         Map<String, Object> node;
         List<Map<String, Object>> children = List.of();
         if (nodeId == null) {
-            node = files.detail(files.rootId());
+            node = new java.util.HashMap<>(files.detail(files.rootId()));
             children = files.listRaw(files.rootId());
         } else {
             node = files.detail(nodeId);
@@ -85,7 +90,7 @@ public class WebDavController {
             res.setStatus(207);
             res.setContentType("application/xml;charset=utf-8");
             try (OutputStream out = res.getOutputStream()) {
-                out.write(propfind(node, children, depth).getBytes(StandardCharsets.UTF_8));
+                out.write(propfind(node, children, depth, base).getBytes(StandardCharsets.UTF_8));
             }
             return;
         }
@@ -142,6 +147,18 @@ public class WebDavController {
 
     private static String str(Object o) { return o == null ? "" : String.valueOf(o); }
 
+    /** ISO-8601 / Instant / null → RFC1123；解析不了就给当前时间，别让客户端看到烂日期。 */
+    private static String httpDate(Object v) {
+        java.time.ZonedDateTime z = java.time.ZonedDateTime.now(java.time.ZoneOffset.UTC);
+        try {
+            String s = String.valueOf(v);
+            if (v != null && !s.isBlank() && !"null".equals(s)) {
+                z = java.time.Instant.parse(s).atZone(java.time.ZoneOffset.UTC);
+            }
+        } catch (Exception ignored) { }
+        return java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME.format(z);
+    }
+
     private static String human(String size) {
         try {
             long n = Long.parseLong(size);
@@ -152,16 +169,53 @@ public class WebDavController {
         } catch (Exception e) { return size; }
     }
 
-    private Long parseId(String uri) {
+    /**
+     * 把请求路径解析成节点 id：{@code /dav/} → 根；{@code /dav/花蝉/Test/} → 对应目录；
+     * 找不到返回 {@link #NOT_FOUND}。
+     *
+     * <p>为什么不用 id 当 URL：Windows 的 WebDAV 客户端**拿 href 的最后一段当文件名显示**，
+     * 用 id 挂上去满屏都是 "58" "441"。所以对外必须走真实路径，内部再换成 id。
+     */
+    private static final long NOT_FOUND = -1L;
+
+    private Long resolvePath(String uri) {
         int i = uri.indexOf("/dav/");
-        if (i < 0) return null;
+        if (i < 0) return NOT_FOUND;
         String tail = uri.substring(i + 5).replaceAll("/+$", "");
-        if (tail.isEmpty()) return null;
-        try {
-            return Long.valueOf(tail);
-        } catch (NumberFormatException e) {
-            return null;
+        if (tail.isEmpty()) return null;                       // 根
+        long pid = files.rootId();
+        for (String seg : tail.split("/")) {
+            String name;
+            try {
+                name = java.net.URLDecoder.decode(seg, StandardCharsets.UTF_8);
+            } catch (Exception e) {
+                return NOT_FOUND;
+            }
+            Long found = null;
+            for (Map<String, Object> c : files.listRaw(pid)) {
+                if (name.equals(String.valueOf(c.get("name")))) {
+                    found = ((Number) c.get("id")).longValue();
+                    break;
+                }
+            }
+            if (found == null) return NOT_FOUND;
+            pid = found;
         }
+        return pid;
+    }
+
+    /** 请求路径的规范化形式：{@code /dav/} 或 {@code /dav/花蝉/}。 */
+    private static String basePath(String uri) {
+        int i = uri.indexOf("/dav/");
+        if (i < 0) return "/dav/";
+        String tail = uri.substring(i + 5);
+        return "/dav/" + (tail.isEmpty() ? "" : tail.replaceAll("/+$", "") + "/");
+    }
+
+    /** 路径段编码：空格要成 %20，别成 +。 */
+    private static String enc(Object v) {
+        return java.net.URLEncoder.encode(String.valueOf(v), StandardCharsets.UTF_8)
+                .replace("+", "%20").replace("%2F", "%252F");
     }
 
     /** Basic 认证：交给登录服务验，验不过就当没登录。 */
@@ -183,23 +237,30 @@ public class WebDavController {
         }
     }
 
-    private String propfind(Map<String, Object> node, List<Map<String, Object>> children, int depth) {
+    private String propfind(Map<String, Object> node, List<Map<String, Object>> children,
+                            int depth, String base) {
         StringBuilder sb = new StringBuilder();
         sb.append("<?xml version=\"1.0\" encoding=\"utf-8\"?>");
         sb.append("<D:multistatus xmlns:D=\"DAV:\">");
-        entry(sb, node);
-        if (depth > 0) for (Map<String, Object> c : children) entry(sb, c);
+        entry(sb, node, base);
+        if (depth > 0) {
+            for (Map<String, Object> c : children) {
+                boolean dir = "dir".equals(String.valueOf(c.get("kind")));
+                entry(sb, c, base + enc(c.get("name")) + (dir ? "/" : ""));
+            }
+        }
         sb.append("</D:multistatus>");
         return sb.toString();
     }
 
-    private void entry(StringBuilder sb, Map<String, Object> n) {
+    private void entry(StringBuilder sb, Map<String, Object> n, String href) {
         boolean dir = "dir".equals(String.valueOf(n.get("kind")));
-        String href = "/dav/" + n.get("id") + (dir ? "/" : "");
         sb.append("<D:response><D:href>").append(esc(href)).append("</D:href><D:propstat><D:prop>");
         sb.append("<D:displayname>").append(esc(String.valueOf(n.get("name")))).append("</D:displayname>");
         sb.append("<D:getcontentlength>").append(n.get("size") == null ? 0 : n.get("size")).append("</D:getcontentlength>");
-        sb.append("<D:getlastmodified>").append(String.valueOf(n.get("updated_at"))).append("</D:getlastmodified>");
+        // Windows WebDAV 客户端只认 RFC1123 格式（Tue, 01 Dec 2026 07:00:00 GMT），
+        // 直接给 ISO-8601 会被判成无效日期，整个 PROPFIND 就可能被丢弃。
+        sb.append("<D:getlastmodified>").append(httpDate(n.get("updated_at"))).append("</D:getlastmodified>");
         sb.append("<D:getcontenttype>")
                 .append(dir ? "httpd/unix-directory" : esc(String.valueOf(n.get("mime"))))
                 .append("</D:getcontenttype>");
