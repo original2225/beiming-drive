@@ -122,7 +122,7 @@
             <button v-if="view !== 'trash'" class="pick-btn" @click="pickDownloadZip">打包下载</button>
             <button v-if="view !== 'trash'" class="pick-btn" @click="pickSendToDownloader">发送到下载器</button>
             <button v-if="view === 'trash'" class="pick-btn danger" @click="pickPurge">彻底删除</button>
-            <button v-else class="pick-btn danger" @click="pickRemove">移入回收站</button>
+            <button v-else-if="isAdmin" class="pick-btn danger" @click="pickRemove">移入回收站</button>
           </div>
         </transition>
         <div class="thead">
@@ -150,7 +150,7 @@
         </div>
         <div v-for="it in items" :key="it.id" class="row" @click="onItemClick(it)"
              :data-node-id="it.id"
-             :draggable="view !== 'trash'"
+             :draggable="view !== 'trash' && isAdmin"
              :class="{ 'ctx-target': ctxMenu && ctxMenu.node && ctxMenu.node.id === it.id,
                        'row-enterable': view === 'trash' && it.kind === 'dir',
                        'row-picked': isPicked(it),
@@ -230,16 +230,20 @@
                   <div v-if="it.kind === 'file'" class="menu-item"
                        @click="sendToDownloader([it])">用下载器下载</div>
                   <div v-if="it.kind === 'file'" class="menu-item" @click="openVersions(it)">历史版本…</div>
-                  <div class="menu-item" @click="doRename(it)">重命名</div>
-                  <div class="menu-item" @click="openMove(it)">移动到…</div>
+                  <div class="menu-item" @click="copyNode(it)">复制</div>
+                  <div v-if="clip && it.kind === 'dir'" class="menu-item" @click="pasteInto(it)">粘贴到这里</div>
+                  <div v-if="isAdmin" class="menu-item" @click="doRename(it)">重命名</div>
+                  <div v-if="isAdmin" class="menu-item" @click="openMove(it)">移动到…</div>
                   <div class="menu-item" @click="downloadZip([it], it.name)">{{ it.kind === 'dir' ? '打包下载' : '下载' }}</div>
                   <div class="menu-item" @click="togglePublic(it)">{{ it.isPublic ? '取消公开' : '设为公开' }}</div>
                   <template v-if="isAdmin">
                     <div class="menu-sep"></div>
                     <div class="menu-item" @click="openAcl(it)">权限设置…</div>
                   </template>
-                  <div class="menu-sep"></div>
-                  <div class="menu-item danger" @click="remove(it)">移入回收站</div>
+                  <template v-if="isAdmin">
+                    <div class="menu-sep"></div>
+                    <div class="menu-item danger" @click="remove(it)">移入回收站</div>
+                  </template>
                 </div>
               </div>
             </template>
@@ -300,8 +304,11 @@
           </template>
           <div class="ctx-item" @click="ctxDo(share)">分享…</div>
           <div class="ctx-sep"></div>
-          <div class="ctx-item" @click="ctxDo(doRename)">重命名</div>
-          <div class="ctx-item" @click="ctxDo(openMove)">移动到…</div>
+          <div class="ctx-item" @click="ctxDo(copyNode)">复制</div>
+          <div v-if="clip && ctxMenu.node.kind === 'dir'" class="ctx-item"
+               @click="ctxDo(pasteInto)">粘贴到这里</div>
+          <div v-if="isAdmin" class="ctx-item" @click="ctxDo(doRename)">重命名</div>
+          <div v-if="isAdmin" class="ctx-item" @click="ctxDo(openMove)">移动到…</div>
           <div class="ctx-item" @click="ctxDo(togglePublic)">{{ ctxMenu.node.isPublic ? '取消公开' : '设为公开' }}</div>
           <div class="ctx-sep"></div>
           <!-- 打包下载只对目录给：单文件上方已经有「下载」，再来一条同名的
@@ -310,7 +317,7 @@
             <div class="ctx-item" @click="downloadZip([ctxMenu.node], ctxMenu.node.name)">打包下载</div>
             <div class="ctx-sep"></div>
           </template>
-          <div class="ctx-item danger" @click="ctxDo(remove)">移入回收站</div>
+          <div v-if="isAdmin" class="ctx-item danger" @click="ctxDo(remove)">移入回收站</div>
         </template>
       </template>
 
@@ -589,6 +596,29 @@ const me = ref(null)
 // 当前用户角色。只有 SUPER_ADMIN/ADMIN 能看权限入口（模板里的 isAdmin）。
 const role = ref('USER')
 const isAdmin = computed(() => role.value === 'SUPER_ADMIN' || role.value === 'ADMIN')
+
+// 复制/粘贴（2026-12-01）：只记 id 和名字，粘贴时让后端真复制一份。
+// 用剪贴板而不是「剪切」是因为花蝉的口径里普通用户只该有复制，不该有移动。
+const clip = ref(null)
+
+function copyNode(it) {
+  clip.value = { id: it.id, name: it.name, kind: it.kind }
+  ctxMenu.value = null
+  showToast(`已复制「${it.name}」，到目标文件夹里点「粘贴」`)
+}
+
+async function pasteInto(it) {
+  if (!clip.value) return
+  ctxMenu.value = null
+  try {
+    const r = await api.copyFile(clip.value.id, it.id)
+    showToast(`已粘贴「${clip.value.name}」`)
+    if (r && r.id) picked.value = new Set([r.id])
+    refresh()
+  } catch (e) {
+    showToast(e.message || '粘贴失败')
+  }
+}
 
 // 权限面板：aclNode 是被操作的那个节点，aclRows 是它上面已有的显式规则
 const aclNode = ref(null)

@@ -19,6 +19,27 @@ import java.util.Map;
 @RequestMapping("/api/v1/files")
 public class FileController {
 
+    /**
+     * 审计是旁路：注入不到也不影响主流程（和 AuditService 自身「写失败只打日志」同一个口径）。
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private games.beiming.drive.auth.AuditService audit;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private FsCopyService copier;
+
+    /** 2026-12-01 花蝉定的权限口径：移动/删除/改名只有管理员能对云盘做，
+     *  普通用户只保留浏览、预览、下载、复制。 */
+    private void requireAdmin(String what) {
+        if (!currentUser.require().isAdmin()) {
+            throw new DriveException(ErrorCode.FORBIDDEN, what + "需要管理员权限");
+        }
+    }
+
+    private void note(long uid, String action, long nodeId, java.util.Map<String, ?> detail) {
+        if (audit != null) audit.ok(uid, action, "node:" + nodeId, detail);
+    }
+
     private final FileService files;
     private final FsPurgeService purge;
     private final BlobStore blobs;
@@ -121,11 +142,15 @@ public class FileController {
         if (file.isEmpty()) throw new DriveException(ErrorCode.BAD_REQUEST, "文件为空");
         String name = file.getOriginalFilename();
         if (name == null || name.isBlank()) name = "unnamed";
+        name = FileService.cleanName(name);
+        files.assertQuota(uid, file.getSize());
         Long pid = parseParentId(parentId);
         try (var in = file.getInputStream()) {
             BlobStore.Stored st = blobs.put(in);
             FileService.Node node = files.putFile(uid, pid, name,
                     file.getContentType(), st.sha256(), st.size());
+            note(uid, games.beiming.drive.auth.AuditService.UPLOAD, node.id(),
+                    java.util.Map.of("nodeId", node.id(), "name", node.name(), "size", st.size()));
             // putFile 已提交，这里再生成缩略图（失败不影响上传结果）
             thumbs.onFileWritten(node.id(), st.sha256(), node.mime(), node.name());
             return ApiResponse.ok(node);
@@ -149,13 +174,42 @@ public class FileController {
     @PatchMapping("/{id}/rename")
     public ApiResponse<FileService.Node> rename(@PathVariable long id,
                                                 @Valid @RequestBody RenameReq req) {
-        return ApiResponse.ok(files.rename(currentUser.require().userId(), id, req.name()));
+        long uid = currentUser.require().userId();
+        requireAdmin("重命名");
+        var before = files.snapshot(id);
+        String oldName = before == null ? null : String.valueOf(before.get("name"));
+        FileService.Node n = files.rename(uid, id, req.name());
+        note(uid, games.beiming.drive.auth.AuditService.RENAME, id,
+                java.util.Map.of("nodeId", id, "beforeName", String.valueOf(oldName),
+                        "afterName", n.name()));
+        return ApiResponse.ok(n);
     }
 
     @PostMapping("/{id}/move")
     public ApiResponse<FileService.Node> move(@PathVariable long id,
                                               @Valid @RequestBody MoveReq req) {
-        return ApiResponse.ok(files.move(currentUser.require().userId(), id, req.targetParentId()));
+        long uid = currentUser.require().userId();
+        requireAdmin("移动");
+        var before = files.snapshot(id);
+        Object from = before == null ? null : before.get("parent_id");
+        FileService.Node n = files.move(uid, id, req.targetParentId());
+        note(uid, games.beiming.drive.auth.AuditService.MOVE, id,
+                java.util.Map.of("nodeId", id, "name", n.name(),
+                        "from", String.valueOf(from), "to", String.valueOf(req.targetParentId())));
+        return ApiResponse.ok(n);
+    }
+
+    /** 复制 / 粘贴：普通用户也能用，所以这里不做管理员闸。 */
+    @PostMapping("/{id}/copy")
+    public ApiResponse<java.util.Map<String, Object>> copy(@PathVariable long id,
+                                                          @RequestBody MoveReq req) {
+        var cu = currentUser.require();
+        long newId = copier.copy(cu.userId(), id, req.targetParentId(), cu.isAdmin());
+        var src = files.snapshot(id);
+        note(cu.userId(), games.beiming.drive.auth.AuditService.COPY, newId,
+                java.util.Map.of("nodeId", newId, "from", id,
+                        "name", String.valueOf(src == null ? "" : src.get("name"))));
+        return ApiResponse.ok(java.util.Map.of("id", newId));
     }
 
     public record VisibilityReq(boolean isPublic) {
@@ -170,7 +224,14 @@ public class FileController {
 
     @DeleteMapping("/{id}")
     public ApiResponse<Void> trash(@PathVariable long id) {
-        files.trash(currentUser.require().userId(), id);
+        long uid = currentUser.require().userId();
+        requireAdmin("删除");
+        var before = files.snapshot(id);
+        files.trash(uid, id);
+        note(uid, games.beiming.drive.auth.AuditService.TRASH, id,
+                java.util.Map.of("nodeId", id,
+                        "name", String.valueOf(before == null ? "" : before.get("name")),
+                        "from", String.valueOf(before == null ? "" : before.get("parent_id"))));
         return ApiResponse.ok(null);
     }
 
@@ -181,6 +242,7 @@ public class FileController {
 
     @DeleteMapping("/{id}/purge")
     public ApiResponse<FsPurgeService.Result> purge(@PathVariable long id) {
+        requireAdmin("彻底删除");
         return ApiResponse.ok(purge.purgeOne(currentUser.require().userId(), id));
     }
 

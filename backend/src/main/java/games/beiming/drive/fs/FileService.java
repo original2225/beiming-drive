@@ -2,7 +2,9 @@ package games.beiming.drive.fs;
 
 import games.beiming.drive.common.DriveException;
 import games.beiming.drive.common.ErrorCode;
+import games.beiming.drive.auth.AuditService;
 import games.beiming.drive.storage.BlobStore;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
@@ -36,6 +38,53 @@ import java.util.Map;
  */
 @Service
 public class FileService {
+
+    /** 审计只是旁路记录，注入不到也不该让文件服务起不来（单测里常见）。 */
+    @Autowired(required = false)
+    private AuditService audit;
+
+    /**
+     * 名字必须真的是一个名字。
+     *
+     * <p>2026-12-01 补：此前 {@code mkdir}/{@code rename} 直接 {@code join(parent.path(), name)}，
+     * 传 {@code ../../} 或带 {@code /} 的名字就能伪造任意路径、打乱全站目录树。
+     */
+    public static String cleanName(String raw) {
+        if (raw == null) throw new DriveException(ErrorCode.BAD_REQUEST, "名字不能为空");
+        String n = raw.trim();
+        if (n.isEmpty()) throw new DriveException(ErrorCode.BAD_REQUEST, "名字不能为空");
+        if (n.equals(".") || n.equals("..")) throw new DriveException(ErrorCode.BAD_REQUEST, "这个名字不合法");
+        if (n.length() > 200) throw new DriveException(ErrorCode.BAD_REQUEST, "名字最长 200 个字符");
+        if (n.indexOf('/') >= 0 || n.indexOf('\\') >= 0)
+            throw new DriveException(ErrorCode.BAD_REQUEST, "名字里不能有斜杠");
+        for (int i = 0; i < n.length(); i++) {
+            char c = n.charAt(i);
+            if (c < 0x20 || c == 0x7f)
+                throw new DriveException(ErrorCode.BAD_REQUEST, "名字里不能有控制字符");
+        }
+        return n;
+    }
+
+    /** 写入前先算配额，别等盘满才炸。 */
+    public void assertQuota(long ownerId, long addBytes) {
+        if (addBytes <= 0) return;
+        var rows = jdbc.queryForList(
+                "select storage_quota, storage_used from drv_user where id = ?", ownerId);
+        if (rows.isEmpty()) return;
+        long quota = ((Number) rows.get(0).get("storage_quota")).longValue();
+        long used = ((Number) rows.get(0).get("storage_used")).longValue();
+        if (quota > 0 && used + addBytes > quota) {
+            throw new DriveException(ErrorCode.BAD_REQUEST,
+                    "空间不足：已用 " + used / 1048576 + " MB，配额 " + quota / 1048576 + " MB");
+        }
+    }
+
+    /** 撤回要用：节点的父目录、名字、类型。不存在就返回 null。 */
+    public java.util.Map<String, Object> snapshot(long id) {
+        var rows = jdbc.queryForList(
+                "select id, parent_id, name, kind, size from drv_node where id = ?", id);
+        return rows.isEmpty() ? null : rows.get(0);
+    }
 
     private final JdbcTemplate jdbc;
     private final BlobStore blobs;
@@ -330,6 +379,7 @@ public class FileService {
 
     @Transactional
     public Node mkdir(long userId, Long parentId, String name) {
+        cleanName(name);   // 只校验不改值：下面 lambda 还要捕获它，重新赋值会编译失败
         Node parent = parentId == null ? rootOf(userId) : byId(userId, parentId);
         if (!parent.isDir()) throw new DriveException(ErrorCode.BAD_REQUEST, "父节点不是目录");
 
@@ -855,6 +905,7 @@ public class FileService {
     /** 改名或移动：级联更新子树 path。 */
     @Transactional
     public Node rename(long ownerId, long id, String newName) {
+        cleanName(newName);   // 同上，只校验
         Node n = byId(ownerId, id);
         if (n.parentId() == null) throw new DriveException(ErrorCode.BAD_REQUEST, "不能重命名根目录");
         Node parent = byId(ownerId, n.parentId());

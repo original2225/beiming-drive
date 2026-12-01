@@ -5,6 +5,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -39,6 +40,7 @@ public class AuditService {
     public static final String MKDIR = "file.mkdir";
     public static final String RENAME = "file.rename";
     public static final String MOVE = "file.move";
+    public static final String COPY = "file.copy";
     public static final String TRASH = "file.trash";
     public static final String PURGE = "file.purge";
     public static final String TRASH_EMPTY = "file.trash.empty";
@@ -131,5 +133,36 @@ public class AuditService {
     private static String trunc(String s, int max) {
         if (s == null) return null;
         return s.length() <= max ? s : s.substring(0, max - 3) + "...";
+    }
+
+    /* ---------- 操作记录查询 / 撤回 / 清理（2026-12-01 加） ---------- */
+
+    /** 最近 N 天的记录，倒序。管理员界面用。 */
+    public List<Map<String, Object>> recent(int days, int limit) {
+        return jdbc.queryForList(
+                "select a.id, a.user_id, a.action, a.target, a.result, a.detail::text as detail, a.created_at, a.undone_at, " +
+                        "       u.email as user_email, u.nickname as user_name " +
+                        "  from drv_audit a left join drv_user u on u.id = a.user_id " +
+                        " where a.created_at > now() - (? || ' days')::interval " +
+                        "   and a.action like 'file.%' " +
+                        " order by a.created_at desc limit ?",
+                String.valueOf(days), limit);
+    }
+
+    public Map<String, Object> one(long id) {
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "select id, user_id, action, target, detail::text as detail_text, undone_at from drv_audit where id = ?", id);
+        return rows.isEmpty() ? null : rows.get(0);
+    }
+
+    public void markUndone(long id, Long byUserId) {
+        jdbc.update("update drv_audit set undone_at = now(), undone_by = ? where id = ? and undone_at is null",
+                byUserId, id);
+    }
+
+    /** 30 天清理：记录留够追溯期就删，别让表无限长。 */
+    public int purgeOlderThan(int days) {
+        return jdbc.update("delete from drv_audit where created_at < now() - (? || ' days')::interval",
+                String.valueOf(days));
     }
 }

@@ -1263,3 +1263,64 @@ README.md 是 `text/markdown`、zip 是 `application/zip`，都进不了 image�
 ### 已完成（可查证的：文件、测试数字、提交）
 ### 待办 / 下一步
 ```
+
+## 2026-12-01 13:05｜权限模型、操作记录与安全加固
+
+花蝉这一天连着提了两批要求：先是「检查还缺什么功能，包括但不限于安全」，随后是
+「列一个完备的计划然后一步步完成」。这一轮把它落到了代码里。
+
+### 权限口径（他定的）
+
+- **移动 / 删除 / 改名 / 彻底删除 = 只有管理员**；普通用户只保留浏览、预览、下载、复制、粘贴。
+- 管理员闸加在 `FileController`（`requireAdmin(...)`），三处返回 403 并带中文说明：
+  「移动需要管理员权限」「删除需要管理员权限」。
+- 前端同步收口：行内菜单、右键菜单、批量按钮、行 `draggable` 全部按 `isAdmin` 隐藏，
+  普通用户拖不动、也看不到删除项。
+
+### 操作记录（`drv_audit`，30 天）
+
+- `AuditService` 新增 `recent / one / markUndone / purgeOlderThan`；`V16` 给表加
+  `undone_at / undone_by` 和 `created_at` 索引。
+- 写入点：上传、建目录、复制（`file.copy`）、移动、改名、移入回收站。
+  detail 里存 `nodeId / name / from / to / beforeName`，撤回就靠它反着重放。
+- 接口：`GET /api/v1/admin/audit?days=30`、`POST /api/v1/admin/audit/{id}/undo`。
+  撤回是**重放业务操作**而不是改库：移动→移回原目录、删除→恢复、改名→改回、
+  上传/建目录/复制→移入回收站（还能再恢复）。
+- 前端新页 `/admin/audit`（`pages/Audit.vue`），列表 + 撤回；已改 `main.js` 路由、
+  `SpaWebController` 白名单（`/admin/audit`）。
+
+### 安全加固
+
+- **文件名校验**：`FileService.cleanName()`，禁 `/ \`、`.`/`..`、控制字符、超 200 字。
+  `mkdir` / `rename` / 上传都过它。实测 `../evil` → 400「名字里不能有斜杠」。
+  注意：**只校验不重新赋值** —— 下面 lambda 还捕获着这个变量，改了就编译不过。
+- **CORS 收紧**：`allowedOriginPatterns("*") + allowCredentials(true)` → 来源读
+  `DRIVE_ALLOWED_ORIGINS`，缺省只给 8140 与 5173 两对 localhost/127.0.0.1，`allowCredentials(false)`。
+  实测外部 Origin 预检 403、本机 200。
+- **上传配额**：`FileService.assertQuota()` 在写 blob 之前算，超了直接 400 带已用/配额。
+- **每日清理**：`admin/CleanupJob`（04:30）清 30 天前的审计与登录失败记录。
+
+### 复制 / 粘贴
+
+- `FsCopyService`：目录递归、文件共用同一个 blob（同 sha256），
+  写入**必须走 `FileService.mkdir / putFile`**，不能自己 `insert into drv_node`
+  —— 2026-12-01 实测过，直灌的节点界面根本不显示。
+- 同名自动避让：`北冥整合包 (副本).zip` → `(副本2)`，因为共享树里同名很常见，
+  `putFile` 会覆盖而不是报错。
+
+### 实测记录
+
+| 场景 | 结果 |
+|---|---|
+| `mkdir` 名字带 `../` | 400「名字里不能有斜杠」 |
+| 普通用户 token 移动 | 403「移动需要管理员权限」 |
+| 普通用户 token 删除 | 403「删除需要管理员权限」 |
+| 普通用户 token 复制 | 200 |
+| 普通用户读操作记录 | 403「只有管理员能看操作记录」 |
+| 复制 40MB zip 两次 | `(副本)` / `(副本2)`，各 41943040 字节 |
+| 复制后撤回 | 200，列表里副本消失，原件不受影响 |
+| 外部 Origin 预检 | 403，无 ACAO 头 |
+
+### 还没做（下一步）
+
+解压 zip、文件详情面板、分享密码防爆破、WebDAV、磁盘水位告警。

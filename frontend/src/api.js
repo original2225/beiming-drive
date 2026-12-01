@@ -226,4 +226,19 @@ export function thumbUrl(id) {
   return `${BASE}/files/${id}/thumb?access_token=${encodeURIComponent(token)}`;
 }
 
+/** 复制到目标目录。普通用户也有这个权限（破坏性操作才归管理员）。 */
+export function copyFile(id, targetParentId) {
+  return request(`/files/${id}/copy`, { method: 'POST', body: { targetParentId: targetParentId ?? null } });
+}
+
+/** 操作记录（管理员）。默认最近 30 天。 */
+export function auditList(days = 30) {
+  return request(`/admin/audit?days=${days}`);
+}
+
+/** 撤回一条操作。 */
+export function auditUndo(id) {
+  return request(`/admin/audit/${id}/undo`, { method: 'POST' });
+}
+
 export { ApiError };

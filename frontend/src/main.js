@@ -25,6 +25,7 @@ const router = createRouter({
     { path: '/profile', component: Profile },
     { path: '/settings', component: Settings },
     { path: '/admin/users', component: AdminUsers },
+    { path: '/admin/audit', component: () => import('./pages/Audit.vue') },
     { path: '/s/:id', component: ShareView, meta: { public: true } },
     { path: '/:pathMatch(.*)*', redirect: '/' },
   ],
