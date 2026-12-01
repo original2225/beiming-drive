@@ -151,11 +151,20 @@
             <input type="checkbox" class="pick-box" :checked="isPicked(it)"
                    @click.stop @change="togglePick(it)" />
           </div>
-          <div class="row-icon" :class="{ 'has-thumb': isImageName(it.name) }">
+          <div class="row-icon" :class="{ 'has-thumb': isImageName(it.name), 'is-dir': it.kind === 'dir' }">
             <img v-if="isImageName(it.name) && !thumbFailed[it.id]"
                  :src="thumbUrl(it.id)" :alt="it.name"
                  class="row-thumb" @error="thumbFailed[it.id] = true" />
-            <template v-else>{{ it.kind === 'dir' ? '📁' : fileIcon(it.name) }}</template>
+            <!-- 文件夹用统一的「纸夹 + 印章」造型：颜色按内容分类，中间一个字说明这是什么。
+                 比 emoji 稳（各平台字体不一样，📁 在 Windows 上又扁又灰），也不抢主题。 -->
+            <svg v-else-if="it.kind === 'dir'" class="folder-ic" viewBox="0 0 40 34" aria-hidden="true">
+              <path class="folder-back" d="M2 8a3 3 0 0 1 3-3h9l3.2 3H35a3 3 0 0 1 3 3v16a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3V8z"
+                    :style="{ fill: folderMeta(it.name).soft }" />
+              <path class="folder-front" d="M2 13a3 3 0 0 1 3-3h30a3 3 0 0 1 3 3v14a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3V13z"
+                    :style="{ fill: folderMeta(it.name).tint }" />
+              <text class="folder-seal" x="20" y="26" text-anchor="middle">{{ folderMeta(it.name).seal }}</text>
+            </svg>
+            <template v-else>{{ fileIcon(it.name) }}</template>
           </div>
           <div class="row-name" :title="it.name">{{ it.name }}</div>
           <div class="row-path muted" v-if="searching || typeView" :title="parentPathOf(it.path)">
@@ -696,6 +705,25 @@ function onListBlankClick() {
 /// 当前选中的节点对象，按列表顺序返回（批量操作要按原顺序处理）
 const pickedNodes = computed(() =>
   pickableItems.value.filter(i => picked.value.has(i.id)))
+
+/// 文件夹造型：按名字猜内容，给一个颜色和一个字。
+/// 关键词从这台服务器的真实目录来的（整合包 / 原版群组服 / 玩家指南 / mod教程 / 文档库 …），
+/// 猜不出来的一律用默认墨色，绝不因为认不出就变色。
+const FOLDER_KINDS = [
+  { re: /整合包|客户端|愚者|终焉|方可梦|pack/i, seal: '包', tint: '#5b7fb9', soft: '#dbe6f6' },
+  { re: /服|子服|服务器/i,                        seal: '服', tint: '#4f8f78', soft: '#d9ece4' },
+  { re: /指南|教程|说明|文档|手册/i,              seal: '书', tint: '#a97b4f', soft: '#f2e6d6' },
+  { re: /插件|mod|模组/i,                          seal: '模', tint: '#7d6bb0', soft: '#e6e0f6' },
+  { re: /图片|图像|截图|相册/i,                    seal: '图', tint: '#c2708a', soft: '#f7e0e8' },
+  { re: /视频|录像|影片/i,                          seal: '影', tint: '#b06a6a', soft: '#f6e0e0' },
+  { re: /备份|存档|backup/i,                        seal: '备', tint: '#7a8794', soft: '#e5e9ee' },
+  { re: /关于|介绍|基本信息/i,                      seal: '北', tint: '#3f5a86', soft: '#dfe6f2' },
+]
+function folderMeta(name) {
+  const n = String(name || '')
+  const hit = FOLDER_KINDS.find(k => k.re.test(n))
+  return hit || { seal: '夹', tint: '#8b93a3', soft: '#e9ecf2' }
+}
 
 /// 已选文件的总大小（文件夹不计，因为列表里本来就不显示目录大小）
 const pickedSizeText = computed(() => {
@@ -2351,6 +2379,23 @@ onUnmounted(() => {
   font-family: ui-monospace, "Cascadia Code", Consolas, monospace; color: var(--ink);
 }
 .pv-unsupported { padding: 40px; font-size: 14px; }
+
+/* 文件夹造型（2026-12-01）：纸夹 + 印章。
+   两个路径：后片压暗、前片主色，合起来有厚度；印章是当前文字色，跟着主题走。 */
+.folder-ic { width: 30px; height: 26px; display: block; transition: transform .16s ease; }
+.folder-ic .folder-seal {
+  font-size: 9.5px; fill: #fff; font-weight: 600; letter-spacing: .5px;
+  user-select: none;
+}
+.row:hover .folder-ic { transform: translateY(-1px) scale(1.05); }
+.row-icon.is-dir { filter: drop-shadow(0 1px 1.5px rgba(31, 36, 48, .12)); }
+
+/* 悬停：整行轻抬 + 操作按钮浮现，鼠标移到哪一排哪一排亮，跟大平台网盘一个手感 */
+.row { transition: background .14s ease, box-shadow .14s ease; }
+.row:hover { background: var(--hover, rgba(90,110,160,.06)); box-shadow: inset 2px 0 0 var(--brand, #5b7fb9); }
+.row .row-ops { opacity: .55; transition: opacity .14s ease; }
+.row:hover .row-ops { opacity: 1; }
+.row .row-actions button, .row .row-ops button { transition: color .12s ease, background .12s ease; }
 
 /* 框选矩形。fixed + 视口坐标，跟手的是一整块，不做滚动补偿。
    颜色用淡墨而不是蓝 —— 和这套水墨主题一个调子，纯色块会显得很「浏览器默认」。 */
