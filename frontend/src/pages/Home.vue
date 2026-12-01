@@ -156,6 +156,7 @@
                        'row-picked': isPicked(it),
                        'row-dragging': dragIds.includes(it.id),
                        'drop-target': dropRowId === it.id }"
+             @mousedown="onRowPressStart(it, $event)"
              @dragstart="onRowDragStart(it, $event)"
              @dragend="onRowDragEnd"
              @dragover="onRowDragOver(it, $event)"
@@ -650,6 +651,39 @@ function clearPick() { picked.value = new Set() }
 const dragIds = ref([])
 const dropRowId = ref(null)
 const dropCrumbId = ref(null)
+
+/* 长按：桌面上按住不动 450ms 就弹菜单（花蝉 2026-12-01 说「长按没反应」——
+   他期望的是按住能出选项。真正拖拽仍要按住再移动，HTML5 的 drag 必须有位移才触发）。 */
+let pressTimer = null
+let pressAt = null
+let pressNode = null
+let suppressClick = false
+
+function onRowPressStart(it, e) {
+  if (e.button !== 0) return
+  if (view.value === 'trash') return
+  pressAt = { x: e.clientX, y: e.clientY }
+  pressNode = it
+  clearTimeout(pressTimer)
+  pressTimer = setTimeout(() => {
+    if (!pressAt) return
+    suppressClick = true
+    openCtx(pressNode, { clientX: pressAt.x, clientY: pressAt.y, preventDefault() {}, stopPropagation() {} })
+    pressAt = null
+  }, 450)
+  const cancel = (ev) => {
+    const moved = ev && ev.clientX != null && pressAt &&
+      (Math.abs(ev.clientX - pressAt.x) > 6 || Math.abs(ev.clientY - pressAt.y) > 6)
+    if (!ev || moved || ev.type === 'mouseup') {
+      clearTimeout(pressTimer)
+      pressAt = null
+      document.removeEventListener('mousemove', cancel, true)
+      document.removeEventListener('mouseup', cancel, true)
+    }
+  }
+  document.addEventListener('mousemove', cancel, true)
+  document.addEventListener('mouseup', cancel, true)
+}
 
 function onRowDragStart(it, e) {
   if (view.value === 'trash') { e.preventDefault(); return }
@@ -1220,6 +1254,7 @@ function open(node) {
 }
 
 function onItemClick(it) {
+  if (suppressClick) { suppressClick = false; return }   // 长按出菜单后吞掉补发的 click
   // 框选松手那一下的补发 click：不吃掉的话刚框中的行会被 toggle 掉
   if (mqMoved) { mqMoved = false; return }
   if (menuFor.value) { menuFor.value = null; return }
