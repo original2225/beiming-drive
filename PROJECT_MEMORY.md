@@ -1343,3 +1343,26 @@ README.md 是 `text/markdown`、zip 是 `application/zip`，都进不了 image�
 
 **编译坑**：Spring 的 `RequestMethod` 枚举里**没有 PROPFIND**，写进 `method=` 直接编译失败，
 只能 `@RequestMapping("/dav/**")` 全接再按 `req.getMethod()` 分发。
+
+## 2026-12-01 14:55｜WebDAV 真正打通（前一次是假修）
+
+现象：浏览器打开 `/dav/` 一直回 `{"code":41000,"message":"未登录或登录已失效"}`，
+连正确的 Basic 账号密码也一样。前一步只做了「把 `/dav/**` 从拦截器放行」，是假修。
+
+根因：`AuthInterceptor` 不光是校验，它还负责把身份写进 `req.setAttribute("drive.principal")`。
+放行之后控制器里 `currentUser.require()` 永远拿不到人，照样抛 41000。
+症状辨识：**不带凭证 → 401 + `WWW-Authenticate: Basic`；带正确凭证 → JSON 41000**。
+修：`WebDavController.basic()` 里 `auth.login(...)` 成功后自己 `req.setAttribute(ATTR_PRINCIPAL, new CurrentUser.Auth(id, Role.of(role), null))`。
+
+同一批还修了两处：
+- `OPTIONS /dav/` 回的是 Spring 内置 `HttpOptionsHandler`，没有 `DAV` 头（客户端据此判断"这不是 WebDAV"）。
+  `spring.mvc.dispatch-options-request: true` 打开也不管用，最后用 `DavHeaderFilter`（OncePerRequestFilter）
+  对 `/dav/` 统一 `setHeader("DAV","1,2")` + `MS-Author-Via: DAV`。
+- `CleanupJob` 把 `drv_login_attempt` 的时间列写成 `created_at`，实际叫 `at`，那条 30 天清理上线起就没生效过（被 catch 吞成 warn）。
+
+验证（临时账号 `davtest@beiming.local`，验完按 user_id 扫 information_schema 清 17 张引用表再删用户）：
+`PROPFIND /dav/` → 207（4 条目）、`GET /dav/57` → 200（41943040 B）、错密码 → 401、无凭证 → 401。
+
+另：「`1578086557@qq.com` 登录不了」不是密码问题 —— `drv_login_attempt` 里同一分钟有一条 `ok`，
+账号 ACTIVE/SUPER_ADMIN。**以后遇到这类抱怨先查这张表，别先让他改密码。**
+

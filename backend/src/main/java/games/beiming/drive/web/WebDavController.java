@@ -1,6 +1,8 @@
 package games.beiming.drive.web;
 
+import games.beiming.drive.auth.AuthInterceptor;
 import games.beiming.drive.auth.AuthService;
+import games.beiming.drive.auth.Role;
 import games.beiming.drive.auth.CurrentUser;
 import games.beiming.drive.common.DriveException;
 import games.beiming.drive.common.ErrorCode;
@@ -62,7 +64,10 @@ public class WebDavController {
             res.setStatus(401);
             return;
         }
-        long uid = currentUser.require().userId();
+        // 这里不能用 currentUser —— 那是 AuthInterceptor 塞进去的，
+        // 而 /dav/** 恰恰被排除在拦截器之外（否则它的 Basic 头会被当 Bearer 判非法）。
+        // 所以身份由 basic() 自己验完直接挂到请求属性上，再用 optional() 读。
+        long uid = currentUser.optional().userId();
 
         Long nodeId = parseId(req.getRequestURI());
         Map<String, Object> node;
@@ -122,7 +127,11 @@ public class WebDavController {
         int c = raw.indexOf(':');
         if (c < 0) return null;
         try {
-            auth.login(raw.substring(0, c), raw.substring(c + 1), req.getRemoteAddr());
+            var lr = auth.login(raw.substring(0, c), raw.substring(c + 1), req.getRemoteAddr());
+            // 关键：拦截器不管 /dav/**，得在这里把 principal 补上，
+            // 否则后面 currentUser.require() 只会抛 41000，客户端看到的是"未登录"。
+            req.setAttribute(AuthInterceptor.ATTR_PRINCIPAL,
+                    new CurrentUser.Auth(lr.user().id(), Role.of(lr.user().role()), null));
             return raw.substring(0, c);
         } catch (Exception e) {
             return null;
