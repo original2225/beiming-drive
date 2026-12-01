@@ -221,6 +221,12 @@ public class FileService {
             case "image" -> "mime like 'image/%'";
             case "video" -> "mime like 'video/%'";
             case "audio" -> "mime like 'audio/%'";
+            // 整合包/资源包才是这台服务器的主力内容，必须单独一类：
+            // zip 的 mime 五花八门（application/zip、x-zip-compressed、octet-stream），
+            // 光看 mime 一定漏，所以扩展名兜底。
+            case "archive" -> "(mime like '%zip%' or mime like '%rar%' or mime like '%7z%' "
+                             + "or mime like '%x-tar%' or mime like '%gzip%' or mime like '%compressed%' "
+                             + "or name ~* '\\.(zip|rar|7z|tar|gz|tgz|bz2|xz|mrpack)$')";
             case "doc" -> "(mime like 'text/%' or mime like 'application/pdf' "
                           + "or mime like 'application/msword%' "
                           + "or mime like 'application/vnd.ms-excel%' "

@@ -262,6 +262,8 @@ const navs = [
     path: 'M4 5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5zM8.5 10a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM4 16l4.5-4.5 3 3L15 11l5 5' },
   { key: 'video', label: '视频', to: '/?type=video',
     path: 'M3 7a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7zM16 9l5-3v12l-5-3' },
+  { key: 'archive', label: '压缩包', to: '/?type=archive',
+    path: 'M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6zM12 4v6M10 8l2 2 2-2M10 14h4' },
   { key: 'audio', label: '音乐', to: '/?type=audio',
     path: 'M9 18V6l10-2v12M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM19 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z' },
   { key: 'shares', label: '我的分享', to: '/shares',
@@ -955,4 +957,8 @@ const tipStyle = computed(() => ({
   padding-bottom: 0;
   transform: translateY(-4px);
 }
+
+/* 2026-12-01 花蝉：图标贴着左边缘显得挤，往中间挪一点。
+   只动展开态这几项，收起态的小图标本身居中，不用改。 */
+.side-nav .nav-item { padding-left: 17px; }
 </style>

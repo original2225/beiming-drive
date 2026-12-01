@@ -130,7 +130,7 @@
             <span class="th-icon-inline"></span>
             <span>名称<i v-if="orderBy === 'name'">{{ dir === 'asc' ? '↑' : '↓' }}</i></span>
           </div>
-          <div class="th th-path" v-if="searching">所在目录</div>
+          <div class="th th-path" v-if="searching || typeView">所在目录</div>
           <div class="th th-type" v-else>类型</div>
           <div class="th th-size" @click="setSort('size')">
             大小<i v-if="orderBy === 'size'">{{ dir === 'asc' ? '↑' : '↓' }}</i>
@@ -158,7 +158,7 @@
             <template v-else>{{ it.kind === 'dir' ? '📁' : fileIcon(it.name) }}</template>
           </div>
           <div class="row-name" :title="it.name">{{ it.name }}</div>
-          <div class="row-path muted" v-if="searching" :title="parentPathOf(it.path)">
+          <div class="row-path muted" v-if="searching || typeView" :title="parentPathOf(it.path)">
             {{ parentPathOf(it.path) }}
           </div>
           <div class="row-type muted">{{ it.kind === 'dir' ? '文件夹' : extOf(it.name) }}</div>
@@ -954,7 +954,10 @@ async function refreshType() {
   loading.value = true
   try {
     const d = await api.byType(typeView.value, 200)
-    items.value = d.items || []
+    // 按所在目录聚在一起（同一个文件夹的挨着），再按名字排 ——
+    // 分类页不是一棵树，但也不能乱成一锅粥，"同目录相邻"是它能读的最低要求。
+    items.value = (d.items || []).sort((a, b) =>
+      (a.path || '').localeCompare(b.path || '', 'zh') || a.name.localeCompare(b.name, 'zh'))
   } catch (e) {
     console.warn(e)
   } finally {
