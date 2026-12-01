@@ -747,23 +747,41 @@ function onListBlankClick() {
 const pickedNodes = computed(() =>
   pickableItems.value.filter(i => picked.value.has(i.id)))
 
-/// 文件夹造型：按名字猜内容，给一个颜色和一个字。
-/// 关键词从这台服务器的真实目录来的（整合包 / 原版群组服 / 玩家指南 / mod教程 / 文档库 …），
-/// 猜不出来的一律用默认墨色，绝不因为认不出就变色。
+/// 文件夹造型：先按内容归类，没归上就用名字本身给一个稳定的配色。
+/// 这台服务器现存的是二十多个整合包（脆骨症、方可梦、格雷科技、机械动力…），
+/// 每个包要是都长一样，一眼分不出来 —— 所以没命中关键词的目录用「首字 + 稳定配色」，
+/// 同一个名字永远同一个颜色，换设备换浏览器都不变。
 const FOLDER_KINDS = [
-  { re: /整合包|客户端|愚者|终焉|方可梦|pack/i, seal: '包', tint: '#5b7fb9', soft: '#dbe6f6' },
-  { re: /服|子服|服务器/i,                        seal: '服', tint: '#4f8f78', soft: '#d9ece4' },
-  { re: /指南|教程|说明|文档|手册/i,              seal: '书', tint: '#a97b4f', soft: '#f2e6d6' },
+  { re: /启动器|launcher/i,                        seal: '启', tint: '#3f5a86', soft: '#dfe6f2' },
+  { re: /指南|教程|说明|文档|手册/i,               seal: '书', tint: '#a97b4f', soft: '#f2e6d6' },
+  { re: /QQ|群|加入/i,                             seal: '群', tint: '#4f8f78', soft: '#d9ece4' },
+  { re: /杂项|misc/i,                              seal: '杂', tint: '#7a8794', soft: '#e5e9ee' },
+  { re: /共享/i,                                   seal: '享', tint: '#5f8f9a', soft: '#dceef0' },
   { re: /插件|mod|模组/i,                          seal: '模', tint: '#7d6bb0', soft: '#e6e0f6' },
   { re: /图片|图像|截图|相册/i,                    seal: '图', tint: '#c2708a', soft: '#f7e0e8' },
-  { re: /视频|录像|影片/i,                          seal: '影', tint: '#b06a6a', soft: '#f6e0e0' },
-  { re: /备份|存档|backup/i,                        seal: '备', tint: '#7a8794', soft: '#e5e9ee' },
-  { re: /关于|介绍|基本信息/i,                      seal: '北', tint: '#3f5a86', soft: '#dfe6f2' },
+  { re: /视频|录像|影片/i,                         seal: '影', tint: '#b06a6a', soft: '#f6e0e0' },
+  { re: /备份|存档|backup/i,                       seal: '备', tint: '#7a8794', soft: '#e5e9ee' },
 ]
+// 十个一眼能分开的墨色调，饱和度都压过，不会跳出版面
+const FOLDER_PALETTE = [
+  ['#5b7fb9', '#dbe6f6'], ['#4f8f78', '#d9ece4'], ['#a97b4f', '#f2e6d6'],
+  ['#7d6bb0', '#e6e0f6'], ['#c2708a', '#f7e0e8'], ['#b06a6a', '#f6e0e0'],
+  ['#6f8fa8', '#e2ecf3'], ['#8a8f5a', '#eceee0'], ['#9a6ea0', '#f0e2f2'],
+  ['#5f8f9a', '#dceef0'],
+]
+function colorOf(name) {
+  let h = 0
+  for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) % 9973
+  return FOLDER_PALETTE[h % FOLDER_PALETTE.length]
+}
 function folderMeta(name) {
   const n = String(name || '')
   const hit = FOLDER_KINDS.find(k => k.re.test(n))
-  return hit || { seal: '夹', tint: '#8b93a3', soft: '#e9ecf2' }
+  if (hit) return hit
+  const [tint, soft] = colorOf(n)
+  // 印章取名字里第一个汉字/字母，整合包名字大多能一眼认出是哪个包
+  const m = n.match(/[\u4e00-\u9fa5A-Za-z0-9]/)
+  return { seal: m ? m[0].toUpperCase() : '夹', tint, soft }
 }
 
 /// 已选文件的总大小（文件夹不计，因为列表里本来就不显示目录大小）
