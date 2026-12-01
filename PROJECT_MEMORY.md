@@ -1,3 +1,22 @@
+## 2026-12-01 10:50｜二级三级目录也按真实结构建好了
+
+**旧网盘怎么读（关键发现）**：列目录用 **GET** `http://192.168.1.5:5212/api/v4/file?uri=cloudreve://QktY@share/<名字>`，
+**匿名可读，curl 直接拿 JSON**。`type`：1=目录、0=文件；`size` 是字节。
+`/api/v4/share/list` 那条反而要登录（`401 Login required`），sha 页面上看到的请求里就有它，别被带偏。
+页面实际请求可从 `performance.getEntriesByType('resource')` 里翻出来 —— 这招比猜接口快得多。
+
+**爬到的量**：39 个目录（含根）、49 个文件、**25.41 GB**。清单落在 `cache/cloudreve-tree.json`
+（缓存目录已 gitignore，别指望它进仓库）。
+
+**新库建出来的结构**：`服务器相关`（441）→ 30 个整合包 → 二级 10 个（如 ATM10/客户端、ATM10/服务端）
+→ 三级 5 个。总计 46 个目录，全部走 `POST /api/v1/files/mkdir`。
+
+**脚本**：`scripts/mirror_cloudreve_tree.py`（爬+对齐，支持 `--dry-run`、`--depth`），
+`scripts/import_cloudreve_dirs.py`（只建第一层，留着当最小可用）。
+
+**没做**：49 个文件一个没搬（25.41 GB）。要搬得走 `/files/upload` 分片，且源站是内网 192.168.1.5，
+先把带宽和时间算清楚再动。
+
 ## 2026-12-01 10:35｜真实目录迁进来了
 
 - 用 `POST /api/v1/files/mkdir` 在根下建了 `服务器相关`（id 441），下面 30 个整合包目录：
