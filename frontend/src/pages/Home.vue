@@ -273,7 +273,7 @@
 
       <!-- 底部状态栏：桌面端网盘的标配。夸克/资源管理器都有这一条，
            选了一屏文件之后「选了几个、多大」得能一眼看到，不用自己数。 -->
-      <div v-if="view !== 'trash' && items.length" class="status-bar">
+      <div v-if="view !== 'trash' && !typeView && items.length" class="status-bar">
         <span class="sb-item">共 {{ items.length }} 项</span>
         <span v-if="picked.size" class="sb-item sb-sel">
           已选 {{ picked.size }} 项<template v-if="pickedSizeText"> · {{ pickedSizeText }}</template>
