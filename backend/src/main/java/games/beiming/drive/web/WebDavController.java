@@ -102,10 +102,55 @@ public class WebDavController {
             }
             return;
         }
+        // 目录：浏览器用 GET 打开时，以前这里只 setStatus(200) 不写 body，
+        // 打开 /dav/ 就是一片白（2026-12-01 花蝉反馈「白的」）。给个可点的目录页，
+        // WebDAV 客户端走的仍然是 PROPFIND，不受影响。
         res.setStatus(200);
+        if ("GET".equals(req.getMethod())) {
+            res.setContentType("text/html;charset=utf-8");
+            try (OutputStream out = res.getOutputStream()) {
+                out.write(indexHtml(node, children).getBytes(StandardCharsets.UTF_8));
+            }
+        }
     }
 
     /* ---------- 内部 ---------- */
+
+    /** 浏览器浏览用的极简目录页；不是 WebDAV 协议的一部分。 */
+    private String indexHtml(Map<String, Object> node, List<Map<String, Object>> children) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("<!doctype html><meta charset=\"utf-8\"><title>").append(esc(str(node.get("name"))))
+          .append("</title><style>body{font:14px/1.7 -apple-system,'Segoe UI','PingFang SC',sans-serif;")
+          .append("max-width:720px;margin:40px auto;padding:0 16px;color:#333}a{color:#1a73e8;text-decoration:none}")
+          .append("a:hover{text-decoration:underline}li{margin:6px 0}code{color:#888;font-size:12px}")
+          .append(".h{border-bottom:1px solid #eee;padding-bottom:10px;margin-bottom:14px}</style>");
+        sb.append("<div class=h><h2 style=\"margin:0\">").append(esc(str(node.get("name")))).append("</h2>")
+          .append("<div style=\"color:#888;font-size:12px\">WebDAV 只读视图 · 这个地址是给 WebDAV 客户端挂载用的，")
+          .append("浏览器里只能看不能改</div></div><ul>");
+        if (children.isEmpty()) sb.append("<li style=\"color:#999\">（空目录）</li>");
+        for (Map<String, Object> c : children) {
+            boolean dir = "dir".equals(str(c.get("kind")));
+            sb.append("<li>").append(dir ? "📁 " : "📄 ")
+              .append("<a href=\"/dav/").append(str(c.get("id"))).append("\">")
+              .append(esc(str(c.get("name")))).append("</a>");
+            if (!dir) sb.append(" <code>").append(human(str(c.get("size")))).append("</code>");
+            sb.append("</li>");
+        }
+        sb.append("</ul>");
+        return sb.toString();
+    }
+
+    private static String str(Object o) { return o == null ? "" : String.valueOf(o); }
+
+    private static String human(String size) {
+        try {
+            long n = Long.parseLong(size);
+            if (n < 1024) return n + " B";
+            if (n < 1024 * 1024) return String.format("%.1f KB", n / 1024.0);
+            if (n < 1024L * 1024 * 1024) return String.format("%.1f MB", n / 1048576.0);
+            return String.format("%.2f GB", n / 1073741824.0);
+        } catch (Exception e) { return size; }
+    }
 
     private Long parseId(String uri) {
         int i = uri.indexOf("/dav/");
