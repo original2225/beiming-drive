@@ -1366,3 +1366,22 @@ README.md 是 `text/markdown`、zip 是 `application/zip`，都进不了 image�
 另：「`1578086557@qq.com` 登录不了」不是密码问题 —— `drv_login_attempt` 里同一分钟有一条 `ok`，
 账号 ACTIVE/SUPER_ADMIN。**以后遇到这类抱怨先查这张表，别先让他改密码。**
 
+
+## 2026-12-01 17:50｜清理无用代码与无用功能
+
+**删掉的（都有「零引用」证据，不是凭感觉）：**
+
+- 前端 `api.js` 4 个没人调的方法：`uploadStatus` / `abortUpload` / `myPerm` / `checkWhitelist`。
+  注意只删了前端包装，后端 `/upload/{id}/status`、`DELETE /upload/{id}` 是分块上传的真实能力，保留。
+- 两张零引用表（V18 迁移 `drop table`）：`drv_remote_job`（服务端下载器 11-30 撤除后的残留调度表，1 行测试数据）、
+  `drv_mount`（V15 建好但后端从未实现，花蝉 12-01 决定盘位先不做）。**以后要做盘位，重新写迁移建表。**
+- 根目录 11 张临时截图（`now-*.png` / `shot-*.png` / `show-*.png`，README 用的是 `docs/screenshots/` 那套）。
+- 停掉并删除了临时 Cloudflare 隧道进程（公网地址已 530，不再对外暴露本机 8140）。
+
+**查过但没删的：**
+
+- 前端无孤儿组件、无孤儿页面；后端无未被调用的私有方法（扫出来的 `doFilterInternal`/`createComponents` 是框架钩子，误报）。
+- `Dockerfile.m2` / `Dockerfile.quick` / `m2-settings.xml` 是备用构建路径，compose 只用 `Dockerfile`，先留着。
+- `/admin/trash/cleanup`、`/admin/storage/gc`、`/admin/storage/disk` 三个运维接口没有界面，但 curl 可调，属运维能力，留着。
+
+**顺带解决的**：前端重新构建后 hash 变了（`index-O9iVmZnY.js`），花蝉之前被 Chrome 缓存成 0 字节的旧 JS 自然失效，白屏不用再手动强刷。
