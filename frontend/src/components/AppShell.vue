@@ -121,11 +121,11 @@
                 :title="batTip">
           <div class="quota-line">
             <span class="quota-label">存储空间</span>
-            <span class="quota-num">{{ usedText }} / {{ quotaText }}</span>
+            <span class="quota-pct">{{ usedPctText }}%</span>
           </div>
-          <span class="quota-bar"><i :style="{ width: Math.max(barPct, 2) + '%' }"></i></span>
+          <span class="quota-bar"><i :style="{ width: Math.max(barPct, 4) + '%' }"></i></span>
           <div class="quota-foot">
-            <span class="quota-pct">已用 {{ usedPctText }}%</span>
+            <span class="quota-num">{{ usedText }} / {{ quotaText }}</span>
             <span class="quota-go">›</span>
           </div>
         </button>
@@ -352,7 +352,7 @@ const ringDash = computed(() => {
   const C = 2 * Math.PI * 15
   // 留一点最小可见量：2% 的占用画成 2% 的弧，看起来像没画；
   // 给到 6% 相当于「有一点点」，同时不撒谎成「占了很多」。
-  const p = Math.min(Math.max(barPct.value, 6), 100)
+  const p = Math.min(Math.max(barPct.value, 5), 100)
   return `${(C * p) / 100} ${C}`
 })
 const usedText = computed(() => sizeText(me.value?.storageUsed || 0))
@@ -994,25 +994,27 @@ const tipStyle = computed(() => ({
 /* ===== 存储区（2026-12-01 重做，邮件客户端口径：小字、细线、不抢眼） ===== */
 .quota {
   display: block; width: 100%; text-align: left;
-  padding: 9px 11px 8px; margin-top: 6px;
+  padding: 8px 11px 8px; margin-top: 2px;
   border: 0; border-radius: 10px; background: transparent;
   cursor: pointer; transition: background .16s ease;
 }
 .quota:hover { background: rgba(91,127,185,.07); }
 .quota-line { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .quota-label { font-size: 11.5px; letter-spacing: .3px; color: #8b93a3; }
-.quota-num { font-size: 11.5px; color: #5b6478; font-variant-numeric: tabular-nums; }
+.quota-num { font-size: 11px; color: #9aa1b1; font-variant-numeric: tabular-nums; }
 .quota-bar {
-  display: block; height: 4px; margin: 7px 0 6px; border-radius: 3px;
-  background: #ecedf4; overflow: hidden;
+  display: block; height: 5px; margin: 5px 0 5px; border-radius: 4px;
+  background: #e3e6f0; overflow: hidden;
 }
 .quota-bar > i {
-  display: block; height: 100%; border-radius: 3px;
+  /* 填充自己不带圆角，靠外层 overflow:hidden 裁。带圆角的话
+     占比很小时会变成一个独立小胶囊，看着像可以拖的滑块（2026-12-01 实测踩到）。 */
+  display: block; height: 100%; border-radius: 0;
   background: linear-gradient(90deg, #7d8fe0, #5b7fb9);
   transition: width .4s cubic-bezier(.3,.7,.3,1);
 }
 .quota-foot { display: flex; align-items: center; justify-content: space-between; }
-.quota-pct { font-size: 11px; color: #98a0b0; font-variant-numeric: tabular-nums; }
+.quota-line .quota-pct { font-size: 11.5px; color: #6f7c95; font-variant-numeric: tabular-nums; font-weight: 600; }
 .quota .quota-go { font-size: 13px; color: #b9c0cd; transition: transform .16s ease, color .16s ease; }
 .quota:hover .quota-go { color: var(--brand); transform: translateX(2px); }
 
