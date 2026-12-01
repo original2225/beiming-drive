@@ -31,7 +31,7 @@ public class CleanupJob {
     public void daily() {
         try {
             int a = audit.purgeOlderThan(30);
-            int b = jdbc.update("delete from drv_login_attempt where created_at < now() - interval '30 days'");
+            int b = jdbc.update("delete from drv_login_attempt where at < now() - interval '30 days'");
             log.info("每日清理：审计 {} 条、登录尝试 {} 条", a, b);
         } catch (Exception e) {
             log.warn("每日清理失败：{}", e.toString());

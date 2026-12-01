@@ -26,7 +26,10 @@ public class WebConfig implements WebMvcConfigurer {
                         "/api/share/**",
                         // 游客浏览/下载公开内容：只认 is_public，不走 ACL。
                         // 必须精确到 /api/public/**，写成 /api/** 等于全站裸奔。
-                        "/api/public/**"
+                        "/api/public/**",
+                        // WebDAV 走 HTTP Basic，自己验身份；被拦截器拦在前面的话，
+                        // 客户端只会收到一坨 JSON 41000，根本走不到 PROPFIND（2026-12-01 实测）。
+                        "/dav/**"
                 );
     }
 
