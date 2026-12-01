@@ -33,22 +33,18 @@
         <div class="mini-foot">
           <!-- 收起态不放头像：只有 32px 大，认不出是谁，还占掉最显眼的位置。
                改成横向电池：百分比写在电池里，数字右边挂一个状态图标。 -->
-          <button class="mini-battery" :class="batLevel" :aria-label="batTip"
+          <!-- 收起态不放头像，也不放电芯：那一格 32px 宽，塞进度条只会糊成一团。
+               改成一个 30px 的细圆环（邮件客户端侧栏那种克制的做法）：
+               环上读占用比例，中间是百分比，悬停出完整明细。 -->
+          <button class="mini-ring" :class="batLevel" :aria-label="batTip"
                   @mouseenter="openTip($event, batTip, 'rich')" @mouseleave="closeTip"
                   @focus="openTip($event, batTip, 'rich')" @blur="closeTip"
                   @click="router.push('/storage')">
-            <!-- 一颗透明电池：内部不填色，占用率只从「边框渐变到哪一格」读出来。
-                 框内写已用百分比 —— 收起态空间太小放不下外部文字，
-                 数字就压在电池肚子里。 -->
-            <span class="bat-shell" :style="batShellStyle">
-              <!-- 电流：从左侧流进来的能量条，只占已用比例那么长 -->
-              <span class="bat-current" :style="batCurrentStyle">
-                <i class="spark s1"></i><i class="spark s2"></i><i class="spark s3"></i>
-              </span>
-              <span class="bat-label">
-                <span class="bat-num">{{ usedPctText }}<i>%</i></span>
-              </span>
-            </span>
+            <svg viewBox="0 0 36 36" aria-hidden="true">
+              <circle class="ring-bg" cx="18" cy="18" r="15" />
+              <circle class="ring-fg" cx="18" cy="18" r="15" :stroke-dasharray="ringDash" />
+            </svg>
+            <span class="ring-pct">{{ usedPctText }}</span>
           </button>
           <button class="mini-toggle" aria-label="展开侧栏"
                   @mouseenter="openTip($event, '展开侧栏')" @mouseleave="closeTip"
@@ -117,21 +113,20 @@
              只是这里横向空间够，把「存储空间」标签和明细一起写进去。
              这样收放侧栏时，底部是同一个东西在变大变小，
              而不是收起是一颗电池、展开变成另一种进度条。 -->
+        <!-- 存储空间：整块可点，进「存储空间」页。
+             2026-12-01 重做：原来那个「大电池 + 电流 + 火花」在侧栏里太重，
+             花蝉说丑。改成邮件客户端底部那种安静的写法：
+             一行标签带数值、一条 4px 的细进度、一行百分比，谁都不抢视线的焦点。 -->
         <button v-if="curShowQuota" type="button" class="quota" @click="router.push('/storage')"
                 :title="batTip">
-          <div class="quota-top">
-            <span>存储空间</span>
+          <div class="quota-line">
+            <span class="quota-label">存储空间</span>
+            <span class="quota-num">{{ usedText }} / {{ quotaText }}</span>
+          </div>
+          <span class="quota-bar"><i :style="{ width: Math.max(barPct, 2) + '%' }"></i></span>
+          <div class="quota-foot">
+            <span class="quota-pct">已用 {{ usedPctText }}%</span>
             <span class="quota-go">›</span>
-          </div>
-          <div class="quota-bat" :class="batLevel" :style="batShellStyle">
-            <span class="bat-current" :style="batCurrentStyle">
-              <i class="spark s1"></i><i class="spark s2"></i><i class="spark s3"></i><i class="spark s4"></i>
-            </span>
-          </div>
-          <!-- 展开态数字放在框外：框内部只留给电流，不被字盖住 -->
-          <div class="quota-num">
-            <span class="quota-used">已用 {{ usedPctText }}%</span>
-            <span class="quota-total">{{ usedText }} / {{ quotaText }}</span>
           </div>
         </button>
       </div>
@@ -351,6 +346,14 @@ const me = computed(() => props.me || meLocal.value)
 const barPct = computed(() => {
   const p = (me.value?.storageUsed / me.value?.storageQuota) * 100 || 0
   return p > 0 ? Math.max(p, 1.2) : 0
+})
+// 圆环周长 2πr，r=15 → 94.2；按占用比例截一段
+const ringDash = computed(() => {
+  const C = 2 * Math.PI * 15
+  // 留一点最小可见量：2% 的占用画成 2% 的弧，看起来像没画；
+  // 给到 6% 相当于「有一点点」，同时不撒谎成「占了很多」。
+  const p = Math.min(Math.max(barPct.value, 6), 100)
+  return `${(C * p) / 100} ${C}`
 })
 const usedText = computed(() => sizeText(me.value?.storageUsed || 0))
 const quotaText = computed(() => sizeText(me.value?.storageQuota || 0))
@@ -988,4 +991,48 @@ const tipStyle = computed(() => ({
 }
 .toolbar button:hover, .top-actions button:hover, .btn:hover { transform: translateY(-1px); }
 .crumb a:hover { text-decoration: underline; text-underline-offset: 3px; }
+/* ===== 存储区（2026-12-01 重做，邮件客户端口径：小字、细线、不抢眼） ===== */
+.quota {
+  display: block; width: 100%; text-align: left;
+  padding: 9px 11px 8px; margin-top: 6px;
+  border: 0; border-radius: 10px; background: transparent;
+  cursor: pointer; transition: background .16s ease;
+}
+.quota:hover { background: rgba(91,127,185,.07); }
+.quota-line { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.quota-label { font-size: 11.5px; letter-spacing: .3px; color: #8b93a3; }
+.quota-num { font-size: 11.5px; color: #5b6478; font-variant-numeric: tabular-nums; }
+.quota-bar {
+  display: block; height: 4px; margin: 7px 0 6px; border-radius: 3px;
+  background: #ecedf4; overflow: hidden;
+}
+.quota-bar > i {
+  display: block; height: 100%; border-radius: 3px;
+  background: linear-gradient(90deg, #7d8fe0, #5b7fb9);
+  transition: width .4s cubic-bezier(.3,.7,.3,1);
+}
+.quota-foot { display: flex; align-items: center; justify-content: space-between; }
+.quota-pct { font-size: 11px; color: #98a0b0; font-variant-numeric: tabular-nums; }
+.quota .quota-go { font-size: 13px; color: #b9c0cd; transition: transform .16s ease, color .16s ease; }
+.quota:hover .quota-go { color: var(--brand); transform: translateX(2px); }
+
+/* 收起态圆环：2.5px 描边，中间百分比 */
+.mini-ring {
+  position: relative; width: 34px; height: 34px; padding: 0;
+  border: 0; background: transparent; cursor: pointer;
+  display: grid; place-items: center; transition: transform .16s ease;
+}
+.mini-ring:hover { transform: translateY(-1px); }
+.mini-ring svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
+.mini-ring .ring-bg { fill: none; stroke: #e7eaf2; stroke-width: 2.6; }
+.mini-ring .ring-fg {
+  fill: none; stroke: #6f83d8; stroke-width: 2.6; stroke-linecap: round;
+  transition: stroke-dasharray .45s cubic-bezier(.3,.7,.3,1), stroke .2s ease;
+}
+.mini-ring.is-warn .ring-fg { stroke: #d98324; }
+.mini-ring.is-full .ring-fg { stroke: #cf4f4f; }
+.ring-pct {
+  position: relative; font-size: 9px; font-weight: 600; color: #7b8494;
+  font-variant-numeric: tabular-nums; letter-spacing: -.2px;
+}
 </style>

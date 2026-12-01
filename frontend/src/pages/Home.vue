@@ -605,6 +605,7 @@ const view = ref('files')
 const trashDays = ref(30)
 const currentId = ref(null)
 const trail = ref([])
+const rootId = ref(null)   // 「我的文件」那层的真实节点 id，拖拽要用
 /// 回收站里「进去看」的路径。回收站列表只列顶层条目（删一个非空文件夹不该
 /// 在列表里炸出一堆子项），但用户要能从里面单独救回东西，所以给一条能进去的路。
 /// 和 files 视图的 trail 分开存：两者语义不同，混用会在切换视图时串味。
@@ -698,6 +699,7 @@ function onRowDragStart(it, e) {
 }
 
 function onRowDragEnd() {
+  clearTimeout(hoverTimer); hoverId = null
   dragIds.value = []
   dropRowId.value = null
   dropCrumbId.value = null
@@ -710,15 +712,35 @@ function canAcceptDrop(it) {
   return !dragIds.value.includes(it.id)   // 自己拖到自己身上没意义
 }
 
+let hoverTimer = null
+let hoverId = null
+
 function onRowDragOver(it, e) {
   if (!canAcceptDrop(it)) return
   e.preventDefault()                       // 不 prevent 就没有 drop 事件
   if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
   dropRowId.value = it.id
+  // 悬停 1.5 秒自动进去，省得为放进深层目录先松手再重拖。
+  // 只对文件夹且不是正在拖的那批生效。
+  if (it.kind === 'dir' && hoverId !== it.id) {
+    clearTimeout(hoverTimer)
+    hoverId = it.id
+    hoverTimer = setTimeout(() => {
+      hoverId = null
+      dropRowId.value = null
+      openDir(it)
+    }, 1500)
+  }
+}
+
+function openDir(it) {
+  clearPick()
+  open(it)
 }
 
 function onRowDragLeave(it) {
   if (dropRowId.value === it.id) dropRowId.value = null
+  if (hoverId === it.id) { clearTimeout(hoverTimer); hoverId = null }
 }
 
 function onRowDrop(it, e) {
@@ -736,9 +758,20 @@ function onCrumbLeave(id) {
   if (dropCrumbId.value === id) dropCrumbId.value = null
 }
 
-function onCrumbDrop(id) {
+async function ensureRootId() {
+  if (rootId.value != null) return rootId.value
+  try {
+    const d = await api.list(null, orderBy.value, dir.value)   // 列根目录，拿子项的 parentId
+    if (d.items && d.items.length) rootId.value = d.items[0].parentId
+  } catch (e) { /* 空盘等情况，就不给拖到根 */ }
+  return rootId.value
+}
+
+async function onCrumbDrop(id) {
   if (!dragIds.value.length) return
-  moveInto(id, id === 0 ? '我的文件' : '上级目录')
+  const target = id === 0 ? await ensureRootId() : id
+  if (target == null) return
+  moveInto(target, id === 0 ? '我的文件' : '上级目录')
 }
 
 /// 一次拖拽可能带多个节点，逐个调 /files/{id}/move；
@@ -747,6 +780,12 @@ async function moveInto(targetId, label) {
   const ids = dragIds.value.slice()
   onRowDragEnd()
   if (!ids.length) return
+  // 拖回自己所在的目录 = 什么都没变，不该报「已移动」也不该发请求
+  if (String(targetId) === String(currentId.value) ||
+      (currentId.value == null && String(targetId) === String(rootId.value))) {
+    showToast('它已经在这个文件夹里了')
+    return
+  }
   let ok = 0
   let failed = 0
   for (const id of ids) {
@@ -1188,6 +1227,11 @@ async function refresh(type = String(route.query.type || '')) {
     const d = await api.list(currentId.value, orderBy.value, dir.value)
     if (seq !== reqSeq) return
     items.value = d.items || []
+    // 根目录本身的 id 前端拿不到（列表只给子项），从子项的 parentId 反推，
+    // 拖到面包屑「我的文件」时要用它，传 0 后端不认（2026-12-01 实测）。
+    if (rootId.value == null && !trail.value.length && items.value.length) {
+      rootId.value = items.value[0].parentId
+    }
     await loadMe()
     await loadStarred()
   } catch (e) {
