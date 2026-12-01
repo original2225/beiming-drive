@@ -256,6 +256,14 @@ function contentKeyOf(r) {
 const navs = [
   { key: 'files', label: '我的文件', to: '/',
     path: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z' },
+  /* 分类：夸克那种左侧「图片 / 视频 / 音乐」。走的还是首页，用 ?type= 切视图，
+     不新增路由 —— 新增页面要同步改 main.js、SpaWebController 白名单和 contentKeyOf 三处，不值当。 */
+  { key: 'image', label: '图片', to: '/?type=image',
+    path: 'M4 5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5zM8.5 10a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM4 16l4.5-4.5 3 3L15 11l5 5' },
+  { key: 'video', label: '视频', to: '/?type=video',
+    path: 'M3 7a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7zM16 9l5-3v12l-5-3' },
+  { key: 'audio', label: '音乐', to: '/?type=audio',
+    path: 'M9 18V6l10-2v12M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM19 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z' },
   { key: 'shares', label: '我的分享', to: '/shares',
     path: 'M10 13a5 5 0 0 0 7.5.5l2-2a5 5 0 0 0-7-7l-1 1M14 11a5 5 0 0 0-7.5-.5l-2 2a5 5 0 0 0 7 7l1-1' },
   /* 「文档库」入口：2026-11-30 晚重新放出来。

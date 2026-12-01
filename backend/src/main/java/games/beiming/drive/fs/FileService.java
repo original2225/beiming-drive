@@ -205,6 +205,45 @@ public class FileService {
     }
 
     /**
+     * 按类型跨目录聚合：图片 / 视频 / 音乐 / 文档。
+     *
+     * <p>夸克那类网盘的左侧分类就是这么来的 —— 它不是一棵树，而是「我所有文件里属于这一类的」。
+     * 所以这里**不看 parent_id**，扫全树，按修改时间倒序取前 limit 个。
+     *
+     * <p>类型判定以 mime 为准，文档再补一层扩展名兜底：Office 文件和 md 的 mime
+     * 各家浏览器报得不一致，光看 mime 会漏。正则用 Postgres 的 {@code ~*}（大小写不敏感）。
+     *
+     * <p>权限照旧逐个过滤，规则和 {@link #list} 一致：先批量查一次，再按 browse 过滤。
+     * 管理员直接返回（管理员本来就看得见全部）。
+     */
+    public List<Node> byType(long userId, String type, int limit) {
+        String cond = switch (type == null ? "" : type) {
+            case "image" -> "mime like 'image/%'";
+            case "video" -> "mime like 'video/%'";
+            case "audio" -> "mime like 'audio/%'";
+            case "doc" -> "(mime like 'text/%' or mime like 'application/pdf' "
+                          + "or mime like 'application/msword%' "
+                          + "or mime like 'application/vnd.ms-excel%' "
+                          + "or mime like 'application/vnd.ms-powerpoint%' "
+                          + "or mime like 'application/vnd.openxmlformats%' "
+                          + "or name ~* '\\.(md|markdown|docx?|xlsx?|pptx?|txt|pdf|rtf|csv)$')";
+            default -> throw new IllegalArgumentException("unknown type: " + type);
+        };
+        int cap = Math.min(Math.max(limit, 1), 500);
+        List<Node> all = jdbc.query(
+                "select * from drv_node where kind='file' and status <> 'TRASHED' and " + cond
+                + " order by updated_at desc limit " + cap, MAPPER);
+        if (all.isEmpty()) return all;
+
+        boolean admin = isAdmin(userId);
+        if (admin) return all;
+        Map<Long, NodePermissionService.Perm> ok =
+                perms.effectiveBatch(userId, all.stream().map(Node::id).toList(), false);
+        return all.stream().filter(n -> ok.getOrDefault(n.id(), NodePermissionService.Perm.NONE).browse())
+                  .toList();
+    }
+
+    /**
      * 全局搜索，走 Lucene 索引（支持中文子串、拼音、首字母、拼写容错、相关度排序）。
      *
      * <p>取代了原来的 {@code lower(name) like '%kw%'}：

@@ -16,6 +16,10 @@
         <div class="crumbs">
           <template v-if="view === 'files'">
             <span class="crumb" :class="{ cur: trail.length === 0 }" @click="goHome">我的文件</span>
+          <template v-if="typeView">
+            <span class="sep">/</span>
+            <span class="crumb cur">{{ typeLabel }}</span>
+          </template>
             <template v-for="(c, i) in trail" :key="c.id">
               <span class="sep">/</span>
               <span class="crumb" :class="{ cur: i === trail.length - 1 }"
@@ -544,14 +548,15 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
-import { useRouter } from 'vue-router'
+import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { api, setToken, getToken, downloadUrl, previewUrl, thumbUrl } from '../api.js'
 import { qrDataUrl, directLink } from '../lib/qr.js'
 import { prepareAvatar } from '../lib/image.js'
 import { isConfigured, pushTasks } from '../lib/downloader.js'
 
 const router = useRouter()
+const route = useRoute()
 const CHUNK = 8 * 1024 * 1024
 
 const me = ref(null)
@@ -939,8 +944,35 @@ async function loadMe() {
   } catch (e) { /* 401 交给路由守卫 */ }
 }
 
+/// 分类视图（图片/视频/音乐）：来自 ?type=xxx。
+/// 夸克那种左侧分类不是一棵树，而是「我所有文件里属于这一类的」，所以它不看当前目录。
+const typeView = computed(() => String(route.query.type || ''))
+const TYPE_LABEL = { image: '图片', video: '视频', audio: '音乐', doc: '文档' }
+const typeLabel = computed(() => TYPE_LABEL[typeView.value] || '')
+
+async function refreshType() {
+  loading.value = true
+  try {
+    const d = await api.byType(typeView.value, 200)
+    items.value = d.items || []
+  } catch (e) {
+    console.warn(e)
+  } finally {
+    loading.value = false
+  }
+}
+
+/// 换分类时重新拉一次；清掉选中，否则批量操作会作用到看不见的行
+watch(() => route.query.type, () => {
+  if (!typeView.value) return
+  clearPick()
+  search.value = ''
+  refreshType()
+})
+
 async function refresh() {
   if (view.value === 'trash') return openTrash()
+  if (typeView.value) return refreshType()
   searching.value = false
   loading.value = true
   try {

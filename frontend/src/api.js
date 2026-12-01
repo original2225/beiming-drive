@@ -66,6 +66,8 @@ export const api = {
   deleteAvatar: () => request('/auth/avatar', { method: 'DELETE' }),
 
   // --- files ---
+  byType: (type, limit = 200) =>
+    request(`/files/by-type?type=${encodeURIComponent(type)}&limit=${limit}`),
   list: (parentId, orderBy, direction) => {
     const q = new URLSearchParams()
     if (parentId != null) q.set('parentId', parentId)

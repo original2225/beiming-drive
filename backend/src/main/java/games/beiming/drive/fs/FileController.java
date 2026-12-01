@@ -80,6 +80,16 @@ public class FileController {
         return ApiResponse.ok(files.storageBreakdown(uid));
     }
 
+    /** 分类视图：跨目录按类型聚合。type 只认 image / video / audio / doc。 */
+    @GetMapping("/by-type")
+    public ApiResponse<Map<String, Object>> byType(
+            @RequestParam String type,
+            @RequestParam(required = false, defaultValue = "200") int limit) {
+        long uid = currentUser.require().userId();
+        List<FileService.Node> items = files.byType(uid, type, limit);
+        return ApiResponse.ok(Map.of("items", items, "total", items.size()));
+    }
+
     /** 全局搜索。返回命中条目及其所在目录路径。 */
     @GetMapping("/search")
     public ApiResponse<Map<String, Object>> search(@RequestParam String q) {
