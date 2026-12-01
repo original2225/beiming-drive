@@ -15,15 +15,18 @@
       <header class="topbar">
         <div class="crumbs">
           <template v-if="view === 'files'">
-            <span class="crumb" :class="{ cur: trail.length === 0 }" @click="goHome">我的文件</span>
+            <span class="crumb" :class="{ cur: trail.length === 0, 'crumb-drop': dropCrumbId === 0 }"
+                  @click="goHome" @dragover.prevent="onCrumbOver(0)" @dragleave="onCrumbLeave(0)"
+                  @drop.prevent.stop="onCrumbDrop(0)">我的文件</span>
           <template v-if="typeView">
             <span class="sep">/</span>
             <span class="crumb cur">{{ typeLabel }}</span>
           </template>
             <template v-for="(c, i) in trail" :key="c.id">
               <span class="sep">/</span>
-              <span class="crumb" :class="{ cur: i === trail.length - 1 }"
-                    @click="jumpTo(i)">{{ c.name }}</span>
+              <span class="crumb" :class="{ cur: i === trail.length - 1, 'crumb-drop': dropCrumbId === c.id }"
+                    @click="jumpTo(i)" @dragover.prevent="onCrumbOver(c.id)"
+                    @dragleave="onCrumbLeave(c.id)" @drop.prevent.stop="onCrumbDrop(c.id)">{{ c.name }}</span>
             </template>
           </template>
           <template v-else-if="view === 'trash'">
@@ -147,9 +150,17 @@
         </div>
         <div v-for="it in items" :key="it.id" class="row" @click="onItemClick(it)"
              :data-node-id="it.id"
+             :draggable="view !== 'trash'"
              :class="{ 'ctx-target': ctxMenu && ctxMenu.node && ctxMenu.node.id === it.id,
                        'row-enterable': view === 'trash' && it.kind === 'dir',
-                       'row-picked': isPicked(it) }"
+                       'row-picked': isPicked(it),
+                       'row-dragging': dragIds.includes(it.id),
+                       'drop-target': dropRowId === it.id }"
+             @dragstart="onRowDragStart(it, $event)"
+             @dragend="onRowDragEnd"
+             @dragover="onRowDragOver(it, $event)"
+             @dragleave="onRowDragLeave(it)"
+             @drop="onRowDrop(it, $event)"
              @dblclick="view === 'trash' && it.kind === 'dir' && enterTrashDir(it)"
              @contextmenu.prevent.stop="openCtx(it, $event)">
           <div class="row-pick">
@@ -630,6 +641,89 @@ function togglePickAll() {
 }
 
 function clearPick() { picked.value = new Set() }
+
+/* ---------- 拖曳移动（2026-12-01 花蝉要的基础功能） ----------
+   行的 mousedown 有框选在监听，但那边第一句就是
+   `if (e.target.closest('.row')) return`，所以在行上按下不会被抢走；
+   这里用 HTML5 原生 drag 事件，不引依赖。
+   拖的是「已勾选的那批」，没勾选就只拖按下的这一行。 */
+const dragIds = ref([])
+const dropRowId = ref(null)
+const dropCrumbId = ref(null)
+
+function onRowDragStart(it, e) {
+  if (view.value === 'trash') { e.preventDefault(); return }
+  const ids = (isPicked(it) && picked.value.size) ? [...picked.value] : [it.id]
+  dragIds.value = ids
+  if (e.dataTransfer) {
+    e.dataTransfer.effectAllowed = 'move'
+    // 有些浏览器不给拖拽传自定义类型，text/plain 最稳
+    e.dataTransfer.setData('text/plain', ids.join(','))
+  }
+  document.body.classList.add('dragging-files')
+}
+
+function onRowDragEnd() {
+  dragIds.value = []
+  dropRowId.value = null
+  dropCrumbId.value = null
+  document.body.classList.remove('dragging-files')
+}
+
+function canAcceptDrop(it) {
+  if (!dragIds.value.length) return false
+  if (it.kind !== 'dir') return false
+  return !dragIds.value.includes(it.id)   // 自己拖到自己身上没意义
+}
+
+function onRowDragOver(it, e) {
+  if (!canAcceptDrop(it)) return
+  e.preventDefault()                       // 不 prevent 就没有 drop 事件
+  if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
+  dropRowId.value = it.id
+}
+
+function onRowDragLeave(it) {
+  if (dropRowId.value === it.id) dropRowId.value = null
+}
+
+function onRowDrop(it, e) {
+  if (!canAcceptDrop(it)) return
+  e.preventDefault()
+  moveInto(it.id, it.name)
+}
+
+function onCrumbOver(id) {
+  if (!dragIds.value.length) return
+  dropCrumbId.value = id
+}
+
+function onCrumbLeave(id) {
+  if (dropCrumbId.value === id) dropCrumbId.value = null
+}
+
+function onCrumbDrop(id) {
+  if (!dragIds.value.length) return
+  moveInto(id, id === 0 ? '我的文件' : '上级目录')
+}
+
+/// 一次拖拽可能带多个节点，逐个调 /files/{id}/move；
+/// 后端对「移进自己的子孙目录」会拒绝，那种失败要如实报，不能静默吞。
+async function moveInto(targetId, label) {
+  const ids = dragIds.value.slice()
+  onRowDragEnd()
+  if (!ids.length) return
+  let ok = 0
+  let failed = 0
+  for (const id of ids) {
+    if (id === targetId) continue
+    try { await api.move(id, targetId); ok++ } catch (e) { failed++ }
+  }
+  clearPick()
+  await refresh()
+  if (failed) showToast(`已移动 ${ok} 项，${failed} 项失败（不能移到它自己里面？）`, 'err')
+  else showToast(`已移动 ${ok} 项到「${label}」`)
+}
 
 /* ---------------- 框选（拖矩形选文件） ----------------
    夸克 / 资源管理器那种：在列表空白处按下拖动，划过的行全选中。
@@ -1419,6 +1513,26 @@ async function ensureDir(parentId, name) {
   }
 }
 
+/* 桌面拖入上传：拖的是操作系统文件，行内拖拽拖的是节点，靠 dataTransfer.types 区分 */
+function onWindowDragOver(e) {
+  const types = e.dataTransfer && e.dataTransfer.types ? [...e.dataTransfer.types] : []
+  if (!types.includes('Files')) return
+  e.preventDefault()                       // 不拦就会被浏览器当成「打开文件」
+  if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'
+  document.body.classList.add('dragging-files')
+}
+
+async function onWindowDrop(e) {
+  const files = e.dataTransfer && e.dataTransfer.files ? [...e.dataTransfer.files] : []
+  document.body.classList.remove('dragging-files')
+  if (!files.length) return
+  e.preventDefault()
+  if (view.value !== 'files') { showToast('先回到「我的文件」再拖进来', 'err'); return }
+  const parent = currentId.value
+  for (const f of files) await uploadOne(f, parent)
+  showToast(`已上传 ${files.length} 个文件`)
+}
+
 async function uploadOne(file, parent = currentId.value) {
   const key = file.name + '-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6)
   const rec = { key, name: file.name, pct: 0 }
@@ -1986,6 +2100,10 @@ function focusNode(nodeId, tries = 0) {
 function onFocusNode(e) { focusNode(e.detail?.nodeId) }
 
 onMounted(() => {
+
+  // 从桌面把文件拖进窗口 = 上传到当前目录（网盘基础操作，2026-12-01 补）
+  window.addEventListener('dragover', onWindowDragOver)
+  window.addEventListener('drop', onWindowDrop)
   window.addEventListener('drive:search', onGlobalSearch)
   window.addEventListener('drive:focus-node', onFocusNode)
 
@@ -2032,6 +2150,8 @@ onMounted(() => {
   document.addEventListener('keydown', onKey)
 })
 onUnmounted(() => {
+  window.removeEventListener('dragover', onWindowDragOver)
+  window.removeEventListener('drop', onWindowDrop)
   document.removeEventListener('click', closeMenu)
   document.removeEventListener('click', closeCtx)
   document.removeEventListener('contextmenu', closeCtx, true)
@@ -2260,6 +2380,17 @@ onUnmounted(() => {
    否则窄窗口下会被固定列挤成 0（实测 766px 窗口时宽度真的是 0）。 */
 .row-name { flex: 1 1 0; min-width: 120px; font-weight: 500; overflow: hidden;
             text-overflow: ellipsis; white-space: nowrap; }
+/* 拖曳反馈：拖动中的行淡出、能接住的文件夹整行描边 */
+.row-dragging { opacity: .45; }
+.row.drop-target {
+  background: rgba(91, 127, 185, .12);
+  box-shadow: inset 0 0 0 1.5px rgba(91, 127, 185, .55);
+  border-radius: 8px;
+}
+.crumb.crumb-drop { color: var(--brand); background: rgba(91,127,185,.12);
+  border-radius: 6px; padding: 1px 5px; }
+:global(body.dragging-files) .row.drop-target { cursor: copy; }
+
 .row-path { flex: 1 1 0; min-width: 60px; font-size: 12.5px; overflow: hidden;
             text-overflow: ellipsis; white-space: nowrap; }
 .row-type { flex: 0 0 56px; font-size: 12.5px; text-align: right; }
