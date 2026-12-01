@@ -1,3 +1,24 @@
+## 2026-12-01 11:55｜左侧栏目切换不刷新（真根因：watch 里读 computed 是旧值）
+
+症状：点左侧「图片→音乐→压缩包」，地址栏变了、列表还停在上一类的内容，手动刷新才对。
+
+**真根因**（探针实证，不是猜）：`watch(() => route.query.type, cb)` 里 cb 读 `typeView.value`
+（`computed(() => route.query.type)`），**在同一个 flush 里 computed 还没跟上**，
+拿到空串，于是 `if (!typeView.value) return` 把请求整个吞了 ——
+日志里 watch 明明触发了（`image->audio`），`refreshType` 一次都没进去。
+
+**改法三条**：
+1. 用回调参数：`watch(() => route.query.type, (nv) => refreshType(String(nv||'')))`；
+2. `refresh(type=...)` 也改成收参数，不再读 computed；`t` 为空串时**要回去拉目录列表**，
+   否则从分类点回「我的文件」会停在分类数据上（这一条是第二遍才补上的）；
+3. 加 `reqSeq` 请求序号：切得比接口快时，晚到的旧响应不许覆盖新页面。
+
+**验证**：`?type=image → 音乐 → 压缩包 → 视频 → 我的文件 → 压缩包 → 我的文件` 连点，
+行数依次 1 / 0 / 2 / 0 / 3 / 2 / 3，内容都对，全程没刷新页面。
+
+**调试方式**：往 `refreshType` 里塞 `window.__d.push('enter:'+type)` 探针、
+构建后读 `window.__d`，比猜快；确认完必须删干净（`grep __d` 为空才算）
+
 ## 2026-12-01 11:35｜分类页拆掉卡片墙，改成和「我的文件」同一张表
 
 花蝉看到「图片」页里冒出 README.md 和 zip，说「应该大体表现的和『我的文件』一样，

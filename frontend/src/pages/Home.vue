@@ -1004,10 +1004,17 @@ const typeLabel = computed(() => TYPE_LABEL[typeView.value] || '')
 
 /// 分类视图现在是平铺列表，按「所在目录 + 文件名」排：
 /// 同一个文件夹的挨着，读起来才不乱。分组那套已经拆了。
-async function refreshType() {
+/// 请求序号：切换得比接口快时，晚到的旧响应不能盖住新页面。
+/// （2026-12-01 实测：分类页来回点时，根目录列表会盖掉分类结果。）
+let reqSeq = 0
+
+async function refreshType(type = typeView.value) {
+  if (!type) return
+  const seq = ++reqSeq
   loading.value = true
   try {
-    const d = await api.byType(typeView.value, 200)
+    const d = await api.byType(type, 200)
+    if (seq !== reqSeq) return
     // 按所在目录聚在一起（同一个文件夹的挨着），再按名字排 ——
     // 分类页不是一棵树，但也不能乱成一锅粥，"同目录相邻"是它能读的最低要求。
     items.value = (d.items || []).sort((a, b) =>
@@ -1015,25 +1022,43 @@ async function refreshType() {
   } catch (e) {
     console.warn(e)
   } finally {
-    loading.value = false
+    if (seq === reqSeq) loading.value = false
   }
 }
 
 /// 换分类时重新拉一次；清掉选中，否则批量操作会作用到看不见的行
-watch(() => route.query.type, () => {
-  if (!typeView.value) return
-  clearPick()
-  search.value = ''
-  refreshType()
+// 用回调给的 newValue，不要在里面读 typeView ——
+// 实测（2026-12-01）：切换分类时这个 watch 确实触发了，但同一次刷新里
+// route.query 还没落到 computed 上，`typeView.value` 仍是空的，
+// 于是 `if (!typeView.value) return` 直接把请求吞了，页面停在上一类的数据。
+watch(() => route.query.type, (nv) => {
+  const t = String(nv || '')
+  // 先发请求，再做清理：清理里任何一步抛异常，也挡不住数据刷新。
+  // 从分类点回「我的文件」时 t 是空串，必须回去拉目录列表 ——
+  // 之前这里 `if (!t) return` 直接吞掉，页面就停在上一类的数据上（2026-12-01 实测）。
+  if (t) refreshType(t)
+  else refresh('')
+  try {
+    clearPick()
+    search.value = ''
+  } catch (e) {
+    console.warn('[type] reset failed', e)
+  }
 })
 
-async function refresh() {
+async function refresh(type = String(route.query.type || '')) {
   if (view.value === 'trash') return openTrash()
-  if (typeView.value) return refreshType()
+  // 直接读地址栏（或调用方传进来的值），不读 computed：
+  // watch 里见过 computed 还没跟上的情况，挂载时同理会漏判，
+  // 结果就是分类页显示了根目录、或切回「我的文件」还停在分类数据上。
+  const t0 = String(type || '')
+  if (t0) return refreshType(t0)
   searching.value = false
+  const seq = ++reqSeq
   loading.value = true
   try {
     const d = await api.list(currentId.value, orderBy.value, dir.value)
+    if (seq !== reqSeq) return
     items.value = d.items || []
     await loadMe()
     await loadStarred()
