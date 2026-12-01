@@ -292,7 +292,9 @@ function go(key) {
     router.push({ path: '/', query: { view: 'trash' } })
     return
   }
-  if (curActive.value === key && key !== 'trash') return
+  // 用 fullPath 比，不能比 key：分类视图和「我的文件」是同一个 path，
+  // 比 key 会把「已在图片页点视频」当成重复点击吞掉。
+  if (it.to && route.fullPath === it.to) return
   router.push(it.to)
 }
 
@@ -322,6 +324,9 @@ const curActive = computed(() => {
   // 否则停在「个人信息」却高亮「我的文件」，位置反馈是错的。
   if (route.path === '/profile' || route.path === '/storage') return ''
   if (route.query.view === 'trash') return 'trash'
+  // 分类视图（图片/视频/音乐）走的是首页 + ?type=，path 还是 '/'，
+  // 不单独判一下的话四个分类会全都算「我的文件」选中，点哪个都没反应。
+  if (route.query.type) return String(route.query.type)
   return 'files'
 })
 
