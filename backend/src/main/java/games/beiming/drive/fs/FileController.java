@@ -28,6 +28,9 @@ public class FileController {
     @org.springframework.beans.factory.annotation.Autowired
     private FsCopyService copier;
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private FsUnzipService unzipper;
+
     /** 2026-12-01 花蝉定的权限口径：移动/删除/改名只有管理员能对云盘做，
      *  普通用户只保留浏览、预览、下载、复制。 */
     private void requireAdmin(String what) {
@@ -197,6 +200,23 @@ public class FileController {
                 java.util.Map.of("nodeId", id, "name", n.name(),
                         "from", String.valueOf(from), "to", String.valueOf(req.targetParentId())));
         return ApiResponse.ok(n);
+    }
+
+    /** 文件详情面板的数据来源。 */
+    @GetMapping("/{id}/detail")
+    public ApiResponse<java.util.Map<String, Object>> detail(@PathVariable long id) {
+        return ApiResponse.ok(files.detail(id));
+    }
+
+    /** 解压 zip 到同目录下的新文件夹。解压产物等于上传，普通用户也能用。 */
+    @PostMapping("/{id}/unzip")
+    public ApiResponse<java.util.Map<String, Object>> unzip(@PathVariable long id) {
+        long uid = currentUser.require().userId();
+        var r = unzipper.unzip(uid, id);
+        note(uid, games.beiming.drive.auth.AuditService.UPLOAD, ((Number) r.get("dirId")).longValue(),
+                java.util.Map.of("nodeId", r.get("dirId"), "name", String.valueOf(r.get("dirName")),
+                        "files", String.valueOf(r.get("files")), "unzip", true));
+        return ApiResponse.ok(r);
     }
 
     /** 复制 / 粘贴：普通用户也能用，所以这里不做管理员闸。 */

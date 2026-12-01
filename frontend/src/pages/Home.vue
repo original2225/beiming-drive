@@ -230,6 +230,9 @@
                   <div v-if="it.kind === 'file'" class="menu-item"
                        @click="sendToDownloader([it])">用下载器下载</div>
                   <div v-if="it.kind === 'file'" class="menu-item" @click="openVersions(it)">历史版本…</div>
+                  <div class="menu-item" @click="showDetail(it)">详情</div>
+                  <div v-if="it.name.toLowerCase().endsWith('.zip')" class="menu-item"
+                       @click="unzipNode(it)">解压到这里</div>
                   <div class="menu-item" @click="copyNode(it)">复制</div>
                   <div v-if="clip && it.kind === 'dir'" class="menu-item" @click="pasteInto(it)">粘贴到这里</div>
                   <div v-if="isAdmin" class="menu-item" @click="doRename(it)">重命名</div>
@@ -304,6 +307,9 @@
           </template>
           <div class="ctx-item" @click="ctxDo(share)">分享…</div>
           <div class="ctx-sep"></div>
+          <div class="ctx-item" @click="ctxDo(showDetail)">详情</div>
+          <div v-if="ctxMenu.node.name.toLowerCase().endsWith('.zip')" class="ctx-item"
+               @click="ctxDo(unzipNode)">解压到这里</div>
           <div class="ctx-item" @click="ctxDo(copyNode)">复制</div>
           <div v-if="clip && ctxMenu.node.kind === 'dir'" class="ctx-item"
                @click="ctxDo(pasteInto)">粘贴到这里</div>
@@ -578,6 +584,29 @@
       </div>
     </div>
   </div>
+
+    <!-- 文件详情 -->
+    <div v-if="detailOf" class="dt-mask" @click.self="detailOf = null">
+      <div class="dt-card">
+        <div class="dt-head">
+          <span class="dt-title">{{ detailOf.name }}</span>
+          <button class="dt-x" @click="detailOf = null">×</button>
+        </div>
+        <p v-if="!detailData" class="dt-loading">读取中…</p>
+        <p v-else-if="detailData.error" class="dt-err">{{ detailData.error }}</p>
+        <dl v-else class="dt-list">
+          <dt>路径</dt><dd>{{ detailData.path }}</dd>
+          <dt>类型</dt><dd>{{ detailData.kind === 'dir' ? '文件夹' : (detailData.mime || '未知') }}</dd>
+          <dt>大小</dt><dd>{{ fmtSize(detailData.size) }}</dd>
+          <dt>SHA-256</dt><dd class="mono">{{ detailData.sha256 || '—' }}</dd>
+          <dt>创建</dt><dd>{{ fmtTime(detailData.created_at) }}</dd>
+          <dt>更新</dt><dd>{{ fmtTime(detailData.updated_at) }}</dd>
+          <dt>共用同一份内容</dt><dd>{{ detailData.blob_refs || 1 }} 个文件</dd>
+          <dt>历史版本</dt><dd>{{ detailData.versions || 0 }} 个</dd>
+          <dt>分享</dt><dd>{{ detailData.shares || 0 }} 个</dd>
+        </dl>
+      </div>
+    </div>
 </template>
 
 <script setup>
@@ -600,6 +629,33 @@ const isAdmin = computed(() => role.value === 'SUPER_ADMIN' || role.value === 'A
 // 复制/粘贴（2026-12-01）：只记 id 和名字，粘贴时让后端真复制一份。
 // 用剪贴板而不是「剪切」是因为花蝉的口径里普通用户只该有复制，不该有移动。
 const clip = ref(null)
+
+// 详情面板（2026-12-01）：点一下就出，不做「打开新页面」
+const detailOf = ref(null)
+const detailData = ref(null)
+
+async function showDetail(it) {
+  ctxMenu.value = null
+  detailOf.value = it
+  detailData.value = null
+  try {
+    detailData.value = await api.fileDetail(it.id)
+  } catch (e) {
+    detailData.value = { error: e.message || '读不到详情' }
+  }
+}
+
+async function unzipNode(it) {
+  ctxMenu.value = null
+  showToast('正在解压，稍等…')
+  try {
+    const r = await api.unzipFile(it.id)
+    showToast(`解压完成：${r.files} 个文件${r.skipped ? `，跳过 ${r.skipped} 个` : ''}`)
+    refresh()
+  } catch (e) {
+    showToast(e.message || '解压失败')
+  }
+}
 
 function copyNode(it) {
   clip.value = { id: it.id, name: it.name, kind: it.kind }
@@ -1436,6 +1492,21 @@ function closeCtx(e) {
   // 点在菜单内部不关（交给 ctx-item 自己处理）
   if (e && e.target && e.target.closest && e.target.closest('.ctx-menu')) return
   ctxMenu.value = null
+}
+
+function fmtSize(n) {
+  if (n == null) return '—'
+  if (n < 1024) return n + ' B'
+  if (n < 1048576) return (n / 1024).toFixed(1) + ' KB'
+  if (n < 1073741824) return (n / 1048576).toFixed(1) + ' MB'
+  return (n / 1073741824).toFixed(2) + ' GB'
+}
+
+function fmtTime(s) {
+  if (!s) return '—'
+  const d = new Date(s)
+  const p = (x) => String(x).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
 }
 
 function setSort(key) {
@@ -2842,4 +2913,20 @@ onUnmounted(() => {
 .tip-inline { margin: 0; flex: 1; min-width: 0; line-height: 1.65; }
 /* 提示「直链里带提取码明文」——用警示色而不是灰色，这句是提醒不是说明 */
 .warn-tip { color: #b45309; }
+.dt-mask { position: fixed; inset: 0; background: rgba(20,24,34,.28); display: flex;
+  align-items: center; justify-content: center; z-index: 80; }
+.dt-card { width: 460px; max-width: calc(100vw - 40px); background: #fff; border-radius: 14px;
+  box-shadow: 0 18px 60px rgba(20,24,40,.18); padding: 18px 20px 16px; }
+.dt-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.dt-title { font-size: 15px; font-weight: 600; color: #2b3242; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; }
+.dt-x { border: 0; background: transparent; font-size: 20px; line-height: 1; color: #a7adbb; cursor: pointer; }
+.dt-x:hover { color: #5b6478; }
+.dt-list { display: grid; grid-template-columns: 108px 1fr; gap: 8px 12px; margin: 14px 0 2px;
+  font-size: 13px; }
+.dt-list dt { color: #8b93a3; }
+.dt-list dd { margin: 0; color: #333c4d; word-break: break-all; }
+.dt-list .mono { font-family: ui-monospace, Consolas, monospace; font-size: 11.5px; color: #5b6478; }
+.dt-loading, .dt-err { margin: 14px 0 2px; font-size: 13px; color: #8b93a3; }
+.dt-err { color: #cf4f4f; }
 </style>

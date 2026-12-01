@@ -107,13 +107,44 @@ public class ShareService {
             throw new DriveException(ErrorCode.STATE_CONFLICT, "分享下载次数已用完");
         }
         if (s.hasPassword()) {
+            assertNotLocked(shareId);
             String hash = jdbc.queryForObject(
                     "select password_hash from drv_share where id=?", String.class, shareId);
             if (password == null || !hasher.matches(password, hash)) {
+                recordFail(shareId);
                 throw new DriveException(ErrorCode.FORBIDDEN, "提取码不正确");
             }
+            clearFails(shareId);
         }
         return files.byId(s.ownerId(), s.nodeId());
+    }
+
+    /* ---- 密码防爆破（2026-12-01）：同分享 15 分钟错 5 次锁 15 分钟 ---- */
+
+    private static final int SHARE_MAX_FAILS = 5;
+
+    private void assertNotLocked(String shareId) {
+        Integer n = jdbc.queryForObject(
+                "select count(*) from drv_share_attempt where share_id = ? and created_at > now() - interval '15 minutes'",
+                Integer.class, shareId);
+        if (n != null && n >= SHARE_MAX_FAILS) {
+            throw new DriveException(ErrorCode.STATE_CONFLICT, "提取码错误次数过多，请 15 分钟后再试");
+        }
+    }
+
+    private void recordFail(String shareId) {
+        try {
+            jdbc.update("insert into drv_share_attempt(share_id) values (?)", shareId);
+        } catch (Exception ignored) {
+            // 计数失败不该盖掉「提取码不正确」这个真正的答复
+        }
+    }
+
+    private void clearFails(String shareId) {
+        try {
+            jdbc.update("delete from drv_share_attempt where share_id = ?", shareId);
+        } catch (Exception ignored) {
+        }
     }
 
     public void bumpDownload(String shareId) {

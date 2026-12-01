@@ -28,12 +28,15 @@ public class AdminMaintenanceController {
     private final TrashCleanupJob cleanup;
     private final BlobGcService gc;
     private final CurrentUser currentUser;
+    private final games.beiming.drive.storage.BlobStore blobs;
 
     public AdminMaintenanceController(TrashCleanupJob cleanup, BlobGcService gc,
-                                      CurrentUser currentUser) {
+                                      CurrentUser currentUser,
+                                      games.beiming.drive.storage.BlobStore blobs) {
         this.cleanup = cleanup;
         this.gc = gc;
         this.currentUser = currentUser;
+        this.blobs = blobs;
     }
 
     public record CleanupResult(int expiredPurged, BlobGcService.GcReport gc) {
@@ -63,6 +66,28 @@ public class AdminMaintenanceController {
             @RequestParam(defaultValue = "true") boolean dryRun) {
         requireAdmin();
         return ApiResponse.ok(gc.collect(dryRun));
+    }
+
+    /**
+     * 磁盘水位（2026-12-01 加）。盘满之前先报警，别等到写不进去才发现。
+     * 阈值：剩 < 10% 或 < 5 GB 算 warn，剩 < 5% 或 < 2 GB 算 critical。
+     */
+    @GetMapping("/storage/disk")
+    public ApiResponse<java.util.Map<String, Object>> disk() {
+        requireAdmin();
+        try {
+            java.nio.file.FileStore fs = java.nio.file.Files.getFileStore(blobs.root());
+            long total = fs.getTotalSpace();
+            long free = fs.getUsableSpace();
+            double pct = total <= 0 ? 100 : free * 100.0 / total;
+            String level = (pct < 5 || free < 2L * 1024 * 1024 * 1024) ? "critical"
+                    : (pct < 10 || free < 5L * 1024 * 1024 * 1024) ? "warn" : "ok";
+            return ApiResponse.ok(java.util.Map.of(
+                    "total", total, "free", free, "usedPct", Math.round((100 - pct) * 10) / 10.0,
+                    "level", level));
+        } catch (java.io.IOException e) {
+            throw new DriveException(ErrorCode.STORAGE_ERROR, "读不到磁盘信息：" + e.getMessage());
+        }
     }
 
     private void requireAdmin() {

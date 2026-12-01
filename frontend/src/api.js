@@ -241,4 +241,14 @@ export function auditUndo(id) {
   return request(`/admin/audit/${id}/undo`, { method: 'POST' });
 }
 
+/** 解压 zip 到同目录。返回新建文件夹 id。 */
+export function unzipFile(id) {
+  return request(`/files/${id}/unzip`, { method: 'POST' });
+}
+
+/** 文件详情（路径 / sha256 / 引用数 / 时间）。 */
+export function fileDetail(id) {
+  return request(`/files/${id}/detail`);
+}
+
 export { ApiError };

@@ -1,0 +1,160 @@
+package games.beiming.drive.web;
+
+import games.beiming.drive.auth.AuthService;
+import games.beiming.drive.auth.CurrentUser;
+import games.beiming.drive.common.DriveException;
+import games.beiming.drive.common.ErrorCode;
+import games.beiming.drive.fs.FileService;
+import games.beiming.drive.storage.BlobStore;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.http.MediaType;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestMethod;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 只读 WebDAV（2026-12-01）：把云盘当网盘挂到资源管理器 / Finder 里浏览和下载。
+ *
+ * <p><b>为什么先只做只读</b>：写操作（PUT/DELETE/MOVE）会把「谁都能删」这件事
+ * 从网页端翻墙搬到系统层，权限闸、审计、回收站全都绕不过去才敢开。这一版先给
+ * PROPFIND / GET / HEAD / OPTIONS —— 能挂载、能打开、能拖出来，不会破坏任何东西。
+ *
+ * <p>认证用 HTTP Basic（邮箱 + 密码），复用登录服务，因此同样吃防爆破的锁。
+ * 路径形如 {@code /dav/}, {@code /dav/<nodeId>} —— 用节点 id 而不是路径，
+ * 免得路径里带中文/空格还要客户端做编码。
+ */
+@RestController
+public class WebDavController {
+
+    private final AuthService auth;
+    private final CurrentUser currentUser;
+    private final FileService files;
+    private final BlobStore blobs;
+
+    public WebDavController(AuthService auth, CurrentUser currentUser, FileService files, BlobStore blobs) {
+        this.auth = auth;
+        this.currentUser = currentUser;
+        this.files = files;
+        this.blobs = blobs;
+    }
+
+    // 注意：Spring 的 RequestMethod 枚举里**没有** PROPFIND（它不是标准 HTTP 方法），
+    // 写进 method= 会编译不过。所以这里不限方法，进来自己按 req.getMethod() 分发。
+    @RequestMapping("/dav/**")
+    public void handle(HttpServletRequest req, HttpServletResponse res) throws Exception {
+        if ("OPTIONS".equals(req.getMethod())) {
+            res.setHeader("DAV", "1");
+            res.setHeader("Allow", "OPTIONS, PROPFIND, GET, HEAD");
+            res.setStatus(200);
+            return;
+        }
+        String user = basic(req);
+        if (user == null) {
+            res.setHeader("WWW-Authenticate", "Basic realm=\"beiming-drive\"");
+            res.setStatus(401);
+            return;
+        }
+        long uid = currentUser.require().userId();
+
+        Long nodeId = parseId(req.getRequestURI());
+        Map<String, Object> node;
+        List<Map<String, Object>> children = List.of();
+        if (nodeId == null) {
+            node = files.detail(files.rootId());
+            children = files.listRaw(files.rootId());
+        } else {
+            node = files.detail(nodeId);
+            if ("dir".equals(String.valueOf(node.get("kind")))) children = files.listRaw(nodeId);
+        }
+
+        if ("PROPFIND".equals(req.getMethod())) {
+            int depth = "0".equals(String.valueOf(req.getHeader("Depth"))) ? 0 : 1;
+            res.setStatus(207);
+            res.setContentType("application/xml;charset=utf-8");
+            try (OutputStream out = res.getOutputStream()) {
+                out.write(propfind(node, children, depth).getBytes(StandardCharsets.UTF_8));
+            }
+            return;
+        }
+
+        if (!"dir".equals(String.valueOf(node.get("kind")))) {
+            String sha = (String) node.get("sha256");
+            if (sha == null) { res.setStatus(404); return; }
+            res.setContentType(MediaType.APPLICATION_OCTET_STREAM_VALUE);
+            res.setHeader("Content-Length", String.valueOf(blobs.sizeOf(sha)));
+            if ("GET".equals(req.getMethod())) {
+                try (InputStream in = blobs.open(sha); OutputStream out = res.getOutputStream()) {
+                    in.transferTo(out);
+                }
+            }
+            return;
+        }
+        res.setStatus(200);
+    }
+
+    /* ---------- 内部 ---------- */
+
+    private Long parseId(String uri) {
+        int i = uri.indexOf("/dav/");
+        if (i < 0) return null;
+        String tail = uri.substring(i + 5).replaceAll("/+$", "");
+        if (tail.isEmpty()) return null;
+        try {
+            return Long.valueOf(tail);
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    /** Basic 认证：交给登录服务验，验不过就当没登录。 */
+    private String basic(HttpServletRequest req) {
+        String h = req.getHeader("Authorization");
+        if (h == null || !h.startsWith("Basic ")) return null;
+        String raw = new String(Base64.getDecoder().decode(h.substring(6)), StandardCharsets.UTF_8);
+        int c = raw.indexOf(':');
+        if (c < 0) return null;
+        try {
+            auth.login(raw.substring(0, c), raw.substring(c + 1), req.getRemoteAddr());
+            return raw.substring(0, c);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private String propfind(Map<String, Object> node, List<Map<String, Object>> children, int depth) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("<?xml version=\"1.0\" encoding=\"utf-8\"?>");
+        sb.append("<D:multistatus xmlns:D=\"DAV:\">");
+        entry(sb, node);
+        if (depth > 0) for (Map<String, Object> c : children) entry(sb, c);
+        sb.append("</D:multistatus>");
+        return sb.toString();
+    }
+
+    private void entry(StringBuilder sb, Map<String, Object> n) {
+        boolean dir = "dir".equals(String.valueOf(n.get("kind")));
+        String href = "/dav/" + n.get("id") + (dir ? "/" : "");
+        sb.append("<D:response><D:href>").append(esc(href)).append("</D:href><D:propstat><D:prop>");
+        sb.append("<D:displayname>").append(esc(String.valueOf(n.get("name")))).append("</D:displayname>");
+        sb.append("<D:getcontentlength>").append(n.get("size") == null ? 0 : n.get("size")).append("</D:getcontentlength>");
+        sb.append("<D:getlastmodified>").append(String.valueOf(n.get("updated_at"))).append("</D:getlastmodified>");
+        sb.append("<D:getcontenttype>")
+                .append(dir ? "httpd/unix-directory" : esc(String.valueOf(n.get("mime"))))
+                .append("</D:getcontenttype>");
+        if (dir) sb.append("<D:resourcetype><D:collection/></D:resourcetype>");
+        else sb.append("<D:resourcetype/>");
+        sb.append("</D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>");
+    }
+
+    private static String esc(String s) {
+        return s == null ? "" : s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+    }
+}

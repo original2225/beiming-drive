@@ -79,6 +79,38 @@ public class FileService {
         }
     }
 
+    /** 根节点 id（WebDAV 挂载入口要用）。 */
+    public long rootId() {
+        Long id = jdbc.queryForObject("select id from drv_node where is_root = true limit 1", Long.class);
+        if (id == null) throw new DriveException(ErrorCode.NOT_FOUND, "根目录不存在");
+        return id;
+    }
+
+    /** 不做 ACL 过滤的原始列表，给 WebDAV 用（WebDAV 已在上层验过登录）。 */
+    public List<java.util.Map<String, Object>> listRaw(long parentId) {
+        return jdbc.queryForList(
+                "select id, name, kind, size, mime, sha256, updated_at from drv_node " +
+                        " where parent_id = ? and status <> 'TRASHED' order by kind desc, name", parentId);
+    }
+
+    /** 文件详情：路径 / 真实大小 / sha256 / MIME / 时间 / 引用数。 */
+    public java.util.Map<String, Object> detail(long id) {
+        var rows = jdbc.queryForList(
+                "select n.id, n.name, n.path, n.kind, n.size, n.mime, n.sha256, n.status, " +
+                        "       n.created_at, n.updated_at, n.original_path, n.is_public, " +
+                        "       (select count(*) from drv_node x where x.sha256 = n.sha256 and x.status <> 'TRASHED') as blob_refs, " +
+                        "       (select count(*) from drv_version v where v.node_id = n.id) as versions, " +
+                        "       (select count(*) from drv_share s where s.node_id = n.id) as shares " +
+                        "  from drv_node n where n.id = ?", id);
+        if (rows.isEmpty()) throw new DriveException(ErrorCode.NOT_FOUND, "文件不存在");
+        var m = new java.util.LinkedHashMap<String, Object>(rows.get(0));
+        Object refs = m.get("blob_refs");
+        if (refs instanceof Number n && n.longValue() > 0) {
+            m.put("saved_bytes", 0L);   // 复制/转存共用同一份 blob，省下的空间由 refs-1 推算
+        }
+        return m;
+    }
+
     /** 撤回要用：节点的父目录、名字、类型。不存在就返回 null。 */
     public java.util.Map<String, Object> snapshot(long id) {
         var rows = jdbc.queryForList(

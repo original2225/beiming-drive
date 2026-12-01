@@ -1324,3 +1324,22 @@ README.md 是 `text/markdown`、zip 是 `application/zip`，都进不了 image�
 ### 还没做（下一步）
 
 解压 zip、文件详情面板、分享密码防爆破、WebDAV、磁盘水位告警。
+
+## 2026-12-01 13:50｜补齐五件事：解压 / 详情 / 分享防爆破 / 只读 WebDAV / 磁盘水位
+
+- **解压 zip**：`POST /files/{id}/unzip`，解到同目录下同名文件夹（重名自动加 (n)）。
+  三条护栏：条目名过 `cleanName`（zip slip 直接跳过）、解压总量 ≤ 2 GB 且 ≤ 压缩包 50 倍、条目 ≤ 5000；
+  每个文件仍走 `BlobStore + putFile`，配额照算。实测 3 文件包 → `{"files":3,"skipped":0}`。
+- **文件详情**：`GET /files/{id}/detail`，返回 path / size / mime / sha256 / created / updated /
+  `blob_refs`（共用同一份内容的文件数）/ versions / shares；前端点「详情」出弹层。
+- **分享密码防爆破**：`V17 drv_share_attempt`，同分享 15 分钟错 5 次锁 15 分钟（成功一次清计数）。
+  实测第 6 次 409「提取码错误次数过多」，正确密码同样被挡。
+- **只读 WebDAV**：`/dav/`、`/dav/{nodeId}`，`OPTIONS / PROPFIND(Depth 0,1) / GET / HEAD`，
+  Basic 认证复用 `AuthService.login`（因此也吃登录防爆破）。**故意不做写操作**：
+  PUT/DELETE 会绕过权限闸和回收站。实测 OPTIONS 200、无凭证 PROPFIND 401；
+  带凭证的 PROPFIND 未验（没有他的密码，不想改账号密码去测）。
+- **磁盘水位**：`GET /admin/storage/disk` → total/free/usedPct/level（ok|warn|critical，
+  剩 <10% 或 <5GB 为 warn，<5% 或 <2GB 为 critical）。实测 `{"usedPct":6.2,"level":"ok"}`。
+
+**编译坑**：Spring 的 `RequestMethod` 枚举里**没有 PROPFIND**，写进 `method=` 直接编译失败，
+只能 `@RequestMapping("/dav/**")` 全接再按 `req.getMethod()` 分发。
