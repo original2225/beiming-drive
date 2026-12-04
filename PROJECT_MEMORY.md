@@ -1385,3 +1385,18 @@ README.md 是 `text/markdown`、zip 是 `application/zip`，都进不了 image�
 - `/admin/trash/cleanup`、`/admin/storage/gc`、`/admin/storage/disk` 三个运维接口没有界面，但 curl 可调，属运维能力，留着。
 
 **顺带解决的**：前端重新构建后 hash 变了（`index-O9iVmZnY.js`），花蝉之前被 Chrome 缓存成 0 字节的旧 JS 自然失效，白屏不用再手动强刷。
+
+## 2026-12-05 04:05｜备份空跑第三次：脚本改成「先探活再 dump」
+
+04:00 的 cron 又空跑了：`drive-postgres` 处于 Exited（exit 0，停了约 24h），`pg_dump` 第一步就报
+`container aa3a780c51fa... is not running`，只在 `backups/` 留了个空目录。这是 12-03 之后的第二次同样故障。
+
+- 手动 `docker compose -f compose.prod.yml up -d postgres` → 6s healthy，重跑备份补齐：
+  `20261205-040135`，2 用户 / 112 节点 / 48 个 blob，`db.dump` 75 KB、`blobs.tar.gz` 261.7 MB。
+- 修 `scripts/backup.py`：新增 `ensure_db()` —— dump 前 `docker inspect` 探活，不在跑就 `compose up -d postgres`
+  并轮询 `State.Health.Status` 到 healthy（90s 超时），起不来显式失败并打印「容器未启动」；dump / docker cp
+  失败时删掉刚建的空目录，别让空壳目录占 prune 的 7 份名额。提交 `e855b41`，已 push。
+- 冷启动实测（不是只看代码）：`docker stop drive-postgres` → 跑脚本 → 自动拉起、6s healthy、完整备份
+  `20261205-040236`，exit 0，行数与上一份一致。
+- 结论性事实：`drive-app` 自 12-02 起就是 Exited(143)，整个 drive 栈并没有常驻；每天 04:00 是备份任务
+  把 postgres 拉起来的。所以「容器没在跑」是常态，脚本必须自带拉起，不能假设常驻。
