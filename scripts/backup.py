@@ -28,6 +28,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STORE = os.path.dirname(HERE)
@@ -57,6 +58,39 @@ def psql(sql, container="drive-postgres", db=None, user=None):
     return (p.stdout or "").strip(), (p.stderr or "").strip()
 
 
+def db_running():
+    p = run(["docker", "inspect", "-f", "{{.State.Running}}", "drive-postgres"])
+    return (p.stdout or "").strip() == "true"
+
+
+def ensure_db(timeout=90):
+    """备份的前置条件：容器在跑。
+
+    12-03、12-05 两次空跑都是卡在这一步——docker exec 直接报
+    "container ... is not running"，dump 一个字节都没产出。
+    这里先探活，不在跑就 compose up -d postgres，等 healthy 再继续；
+    起不来就显式失败，别再让下游喷一条看不懂的 pg_dump 报错。
+    """
+    if db_running():
+        return True
+    print("  drive-postgres 未运行，尝试 docker compose up -d postgres …")
+    p = run(COMPOSE + ["up", "-d", "postgres"])
+    if p.returncode != 0:
+        print("  容器启动失败:", (p.stderr or p.stdout).strip()[:400])
+        return False
+    waited = 0
+    while waited < timeout:
+        h = run(["docker", "inspect", "-f", "{{.State.Health.Status}}",
+                 "drive-postgres"]).stdout.strip()
+        if h == "healthy":
+            print(f"  drive-postgres 已 healthy（等了 {waited}s）")
+            return True
+        time.sleep(3)
+        waited += 3
+    print(f"  drive-postgres {timeout}s 内没到 healthy，放弃本次备份")
+    return False
+
+
 def env_val(key, default=None):
     """读 .env 里的值（不打印密码）。"""
     path = os.path.join(STORE, ".env")
@@ -73,6 +107,8 @@ def env_val(key, default=None):
 def do_backup():
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     out = os.path.join(BACKUP_ROOT, stamp)
+    if not ensure_db():
+        return 1
     os.makedirs(out, exist_ok=True)
 
     db = env_val("POSTGRES_DB", DB_NAME_DEFAULT)
@@ -87,12 +123,14 @@ def do_backup():
              "pg_dump", "-U", user, "-d", db, "-Fc", "-f", inner])
     if p.returncode != 0:
         print("  pg_dump 失败:", p.stderr[:400])
+        shutil.rmtree(out, ignore_errors=True)  # 别留个空目录冒充"今天的备份"
         return 1
     dump_path = os.path.join(out, "db.dump")
     p = run(["docker", "cp", f"drive-postgres:{inner}", dump_path])
     run(["docker", "exec", "drive-postgres", "rm", "-f", inner])
     if p.returncode != 0 or not os.path.exists(dump_path):
         print("  docker cp 失败:", p.stderr[:400])
+        shutil.rmtree(out, ignore_errors=True)
         return 1
     size_db = os.path.getsize(dump_path)
     print(f"        db.dump {size_db / 1024 / 1024:.1f} MB")
